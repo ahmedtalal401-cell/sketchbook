@@ -151,15 +151,12 @@ export default function App() {
     if (openTimerRef.current) window.clearTimeout(openTimerRef.current);
     if (crossfadeTimerRef.current) window.clearTimeout(crossfadeTimerRef.current);
 
-    // Mount OpenBook underneath at exact geometry as cover lands flat, then softly dissolve ClosedBook away
+    // Wait until ClosedBook lands 100% flat at exact OpenBook coordinates before seamless swap
     openTimerRef.current = window.setTimeout(() => {
-      setIsCrossfading(true);
-      crossfadeTimerRef.current = window.setTimeout(() => {
-        setIsOpen(true);
-        setIsOpeningAnim(false);
-        setIsCrossfading(false);
-      }, 280);
-    }, 520);
+      setIsOpen(true);
+      setIsOpeningAnim(false);
+      setIsCrossfading(false);
+    }, 740);
   }, [isOpen, isOpeningAnim]);
 
   const handleToggleOpen = useCallback(() => {
@@ -667,10 +664,7 @@ export default function App() {
         }}
       >
         {(isOpen || isCrossfading) && (
-          <div
-            className="flex w-full items-center justify-center transition-opacity duration-300 ease-out"
-            style={{ opacity: isOpen ? 1 : isCrossfading ? 1 : 0 }}
-          >
+          <div className="flex h-full w-full items-center justify-center">
             <OpenBook
               settings={data.settings}
               pages={data.pages}
@@ -708,7 +702,7 @@ export default function App() {
 
         {!isOpen && (
           <div
-            className={`flex w-full items-center justify-center ${
+            className={`flex h-full w-full items-center justify-center ${
               isCrossfading ? 'pointer-events-none absolute inset-0 z-30' : ''
             }`}
           >

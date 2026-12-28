@@ -6,6 +6,7 @@ import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
 import { playPageFlipSound, playPageSettleSound } from '../utils/paperSound';
 import { FlexibleLeaf, type FlexibleLeafHandle } from './FlexibleLeaf';
 import { PageContent } from './PageContent';
+import type { HoloLightState } from './StickerLayer';
 
 interface OpenBookProps {
   settings: BookSettings;
@@ -126,12 +127,26 @@ export function OpenBook({
   const totalItems = showSinglePage ? pages.length : spreads.length;
 
   const [flip, setFlip] = useState<FlipState | null>(null);
+  const [controlsReady, setControlsReady] = useState(false);
+  const [holoState, setHoloState] = useState<HoloLightState | undefined>(undefined);
+  const holoRafRef = useRef<number | null>(null);
   const flipTimerRef = useRef<number | null>(null);
   const animRafRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const leafRef = useRef<FlexibleLeafHandle | null>(null);
   const underShadowRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let f2 = 0;
+    const f1 = requestAnimationFrame(() => {
+      f2 = requestAnimationFrame(() => setControlsReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(f1);
+      if (f2) cancelAnimationFrame(f2);
+    };
+  }, []);
   const activeFlipParamsRef = useRef<{
     direction: 'next' | 'prev';
     progress: number;
@@ -187,11 +202,23 @@ export function OpenBook({
     });
   }, [activeIndex, currentSpreadIndex, showSinglePage, pages, spreads]);
 
+  const hasVisibleHolo = useMemo(() => {
+    if (showSinglePage) {
+      return Boolean(pages[activeIndex]?.stickers?.some((s) => s.holographic));
+    }
+    const spread = spreads[Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex))];
+    return Boolean(
+      spread?.leftPage?.stickers?.some((s) => s.holographic) ||
+        spread?.rightPage?.stickers?.some((s) => s.holographic)
+    );
+  }, [activeIndex, currentSpreadIndex, pages, showSinglePage, spreads]);
+
   useEffect(() => {
     return () => {
       if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
+      if (holoRafRef.current) cancelAnimationFrame(holoRafRef.current);
     };
   }, []);
 
@@ -375,22 +402,35 @@ export function OpenBook({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // Update interactive Pokemon-card holo vars directly on DOM (zero React re-renders!)
+      // Update interactive Pokemon-card holo vars directly on DOM (and throttled state ONLY when holo stickers exist & idle!)
       const stage = stageRef.current;
+      const d = dragRef.current;
       if (stage) {
         const rect = stage.getBoundingClientRect();
         const px = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
         const py = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
         const hyp = Math.min(1, Math.max(0.22, Math.hypot((px - 50) / 50, (py - 50) / 50)));
+        const angle = Math.round(92 + (px - 50) * 0.85 - (py - 50) * 0.45);
         stage.style.setProperty('--holo-x', `${px.toFixed(1)}%`);
         stage.style.setProperty('--holo-y', `${py.toFixed(1)}%`);
         stage.style.setProperty('--holo-bg-x', `${(20 + px * 0.6).toFixed(1)}%`);
         stage.style.setProperty('--holo-bg-y', `${(20 + py * 0.6).toFixed(1)}%`);
-        stage.style.setProperty('--holo-angle', `${Math.round(92 + (px - 50) * 0.85 - (py - 50) * 0.45)}deg`);
+        stage.style.setProperty('--holo-angle', `${angle}deg`);
         stage.style.setProperty('--holo-hyp', hyp.toFixed(3));
-      }
 
-      const d = dragRef.current;
+        if (hasVisibleHolo && !d?.isDragging) {
+          if (holoRafRef.current) cancelAnimationFrame(holoRafRef.current);
+          holoRafRef.current = requestAnimationFrame(() => {
+            holoRafRef.current = null;
+            setHoloState({
+              beamX: (px - 50) * 0.86,
+              beamY: (py - 50) * 0.68,
+              angleDeg: angle,
+              intensity: hyp,
+            });
+          });
+        }
+      }
       if (!d || d.pointerId !== e.pointerId) return;
 
       const dx = e.clientX - d.startX;
@@ -446,7 +486,7 @@ export function OpenBook({
         applyLeafTransform(d.lockedDirection!, progress, d.grabY);
       });
     },
-    [activeIndex, applyLeafTransform, showSinglePage, totalItems]
+    [activeIndex, applyLeafTransform, hasVisibleHolo, showSinglePage, totalItems]
   );
 
   const handlePointerEnd = useCallback(
@@ -551,16 +591,17 @@ export function OpenBook({
     : activeIndex + 1;
 
   return (
-    <div className="relative flex w-full flex-col items-center justify-center px-3 md:px-6 lg:px-10">
-      {/* Studio desk floating ambient cast shadow beneath open book */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-6 h-8 md:h-10 w-[86%] max-w-[1060px] rounded-[100%] bg-stone-950/30 blur-2xl dark:bg-black/75"
-      />
+    <div className="flex h-full w-full flex-col items-center justify-center px-3 md:px-6 lg:px-10">
+      {/* Main 3D Stage — shares exact vertical center slot with ClosedBook for zero-jump opening */}
+      <div className="relative flex flex-1 w-full items-center justify-center">
+        {/* Studio desk floating ambient cast shadow beneath open book */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[calc(50%+min(35.5dvh,380px))] h-8 md:h-10 w-[86%] max-w-[1060px] rounded-[100%] bg-stone-950/30 blur-2xl dark:bg-black/75"
+        />
 
-      {/* Main 3D Stage with Unified Thumb-Swipe & Mouse-Drag Support */}
-      <div
-        ref={stageRef}
+        <div
+          ref={stageRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
@@ -634,6 +675,7 @@ export function OpenBook({
                     onDeletePage={onDeletePage}
                     onCycleBlendMode={onCycleBlendMode}
                     selectedStickerId={selectedStickerId}
+                    holoState={holoState}
                     onSelectSticker={onSelectSticker}
                     onAddStickerToPage={onAddStickerToPage}
                     onUpdatePageSticker={onUpdatePageSticker}
@@ -762,6 +804,7 @@ export function OpenBook({
                     onDeletePage={onDeletePage}
                     onCycleBlendMode={onCycleBlendMode}
                     selectedStickerId={selectedStickerId}
+                    holoState={holoState}
                     onSelectSticker={onSelectSticker}
                     onAddStickerToPage={onAddStickerToPage}
                     onUpdatePageSticker={onUpdatePageSticker}
@@ -795,6 +838,7 @@ export function OpenBook({
                     onDeletePage={onDeletePage}
                     onCycleBlendMode={onCycleBlendMode}
                     selectedStickerId={selectedStickerId}
+                    holoState={holoState}
                     onSelectSticker={onSelectSticker}
                     onAddStickerToPage={onAddStickerToPage}
                     onUpdatePageSticker={onUpdatePageSticker}
@@ -956,9 +1000,14 @@ export function OpenBook({
           )}
         </div>
       </div>
+      </div>
 
-      {/* Bottom Navigation Bar — crisp 44px touch targets on mobile, minimal on desktop */}
-      <div className="safe-pb relative z-20 mt-8 md:mt-11 flex flex-col items-center gap-1.5">
+      {/* Bottom Navigation Bar — exact matching height slot to ClosedBook so opening never jumps! */}
+      <div
+        className={`safe-pb relative z-20 mt-6 md:mt-8 flex min-h-[56px] flex-col items-center justify-center gap-1.5 transition-all duration-300 ease-out ${
+          controlsReady ? 'translate-y-0 opacity-100' : 'translate-y-1.5 opacity-0'
+        }`}
+      >
         <div className="flex items-center gap-2 sm:gap-5 text-xs text-stone-600 dark:text-stone-400">
           <button
             type="button"

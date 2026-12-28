@@ -2,10 +2,18 @@ import { memo, useCallback, useRef } from 'react';
 import { Check, Layers, Minus, Plus, RotateCcw, RotateCw, Sparkles, Trash2 } from 'lucide-react';
 import type { StickerFinish, StickerItem } from '../types/sketchbook';
 
+export interface HoloLightState {
+  beamX: number; // -45..45
+  beamY: number; // -35..35
+  angleDeg: number;
+  intensity: number; // 0..1
+}
+
 interface StickerLayerProps {
   stickers: StickerItem[];
   interactive?: boolean;
   selectedStickerId?: string | null;
+  holoState?: HoloLightState;
   onSelectSticker?: (id: string | null) => void;
   onUpdateSticker?: (id: string, patch: Partial<StickerItem>) => void;
   onDeleteSticker?: (id: string) => void;
@@ -46,6 +54,7 @@ export const StickerLayer = memo(function StickerLayer({
   stickers,
   interactive = true,
   selectedStickerId = null,
+  holoState,
   onSelectSticker,
   onUpdateSticker,
   onDeleteSticker,
@@ -192,33 +201,58 @@ export const StickerLayer = memo(function StickerLayer({
                 }}
               />
 
-              {/* 3-layer tilt-reactive Pokemon-card holographic foil stack */}
+              {/* 3-layer GPU-translated Pokemon-card holographic foil stack (reacts live in 3D!) */}
               {isHolo && (
                 <>
                   <div
                     aria-hidden="true"
-                    className="sticker-holo-foil pointer-events-none absolute inset-0"
+                    className="pointer-events-none absolute inset-0 overflow-hidden"
                     style={{
                       WebkitMaskImage: maskCss,
                       maskImage: maskCss,
+                      WebkitMaskSize: 'contain',
+                      maskSize: 'contain',
+                      WebkitMaskRepeat: 'no-repeat',
+                      maskRepeat: 'no-repeat',
+                      WebkitMaskPosition: 'center',
+                      maskPosition: 'center',
                     }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="sticker-holo-glitter pointer-events-none absolute inset-0"
-                    style={{
-                      WebkitMaskImage: maskCss,
-                      maskImage: maskCss,
-                    }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="sticker-holo-glare pointer-events-none absolute inset-0"
-                    style={{
-                      WebkitMaskImage: maskCss,
-                      maskImage: maskCss,
-                    }}
-                  />
+                  >
+                    <div
+                      className="absolute -inset-[65%]"
+                      style={{
+                        transform: holoState
+                          ? `translate3d(${(holoState.beamX * 0.9).toFixed(1)}%, ${(holoState.beamY * 0.7).toFixed(1)}%, 0) rotate(${((holoState.angleDeg - 118) * 0.35 - 24).toFixed(1)}deg)`
+                          : 'rotate(-24deg)',
+                        opacity: holoState ? Number((0.42 + holoState.intensity * 0.45).toFixed(3)) : 0.62,
+                        background:
+                          'repeating-linear-gradient(90deg, rgba(255,58,152,0.75) 0%, rgba(255,224,72,0.68) 7%, rgba(44,255,168,0.72) 14%, rgba(42,188,255,0.78) 21%, rgba(160,92,255,0.75) 28%, rgba(255,58,152,0.75) 35%)',
+                      }}
+                    />
+                    <div
+                      className="absolute -inset-[35%]"
+                      style={{
+                        transform: holoState
+                          ? `translate3d(${(-holoState.beamX * 0.55).toFixed(1)}%, ${(-holoState.beamY * 0.45).toFixed(1)}%, 0)`
+                          : 'none',
+                        opacity: holoState ? Number((0.32 + holoState.intensity * 0.62).toFixed(3)) : 0.55,
+                        backgroundImage:
+                          'radial-gradient(circle at 20% 24%, #ffffff 0 1.3px, transparent 3.4px), radial-gradient(circle at 72% 18%, #7dd3fc 0 1.5px, transparent 3.6px), radial-gradient(circle at 46% 64%, #f9a8d4 0 1.6px, transparent 3.8px), radial-gradient(circle at 82% 76%, #6ee7b7 0 1.4px, transparent 3.5px), radial-gradient(circle at 28% 78%, #ddd6fe 0 1.5px, transparent 3.6px)',
+                        backgroundSize: '34px 34px, 44px 44px, 38px 38px, 48px 48px, 42px 42px',
+                      }}
+                    />
+                    <div
+                      className="absolute -inset-[45%]"
+                      style={{
+                        transform: holoState
+                          ? `translate3d(${(holoState.beamX * 0.95).toFixed(1)}%, ${(holoState.beamY * 0.65).toFixed(1)}%, 0) skewX(-20deg)`
+                          : 'skewX(-20deg)',
+                        opacity: holoState ? Number((0.28 + holoState.intensity * 0.52).toFixed(3)) : 0.42,
+                        background:
+                          'linear-gradient(90deg, transparent 28%, rgba(255,255,255,0.72) 48%, rgba(255,255,255,0.85) 51%, rgba(255,255,255,0.22) 56%, transparent 72%)',
+                      }}
+                    />
+                  </div>
                 </>
               )}
 

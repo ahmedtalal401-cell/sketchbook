@@ -7,7 +7,7 @@ import {
   getBlendRenderProps,
   getPaperBaseBg,
 } from '../utils/bookMath';
-import { StickerLayer } from './StickerLayer';
+import { StickerLayer, type HoloLightState } from './StickerLayer';
 
 interface PageContentProps {
   page: SketchPage | null;
@@ -22,6 +22,7 @@ interface PageContentProps {
   interactive?: boolean;
   isSingleMobileView?: boolean;
   selectedStickerId?: string | null;
+  holoState?: HoloLightState;
   onSelectSticker?: (id: string | null) => void;
   onAddStickerToPage?: (page: SketchPage) => void;
   onUpdatePageSticker?: (pageId: string, stickerId: string, patch: Partial<StickerItem>) => void;
@@ -46,6 +47,7 @@ export const PageContent = memo(function PageContent({
   interactive = true,
   isSingleMobileView = false,
   selectedStickerId = null,
+  holoState,
   onSelectSticker,
   onAddStickerToPage,
   onUpdatePageSticker,
@@ -154,6 +156,7 @@ export const PageContent = memo(function PageContent({
           stickers={page.stickers || []}
           interactive={interactive}
           selectedStickerId={selectedStickerId}
+          holoState={holoState}
           onSelectSticker={onSelectSticker}
           onUpdateSticker={(id, patch) => onUpdatePageSticker?.(page.id, id, patch)}
           onDeleteSticker={(id) => onDeletePageSticker?.(page.id, id)}
@@ -278,6 +281,7 @@ export const PageContent = memo(function PageContent({
           stickers={page.stickers || []}
           interactive={interactive}
           selectedStickerId={selectedStickerId}
+          holoState={holoState}
           onSelectSticker={onSelectSticker}
           onUpdateSticker={(id, patch) => onUpdatePageSticker?.(page.id, id, patch)}
           onDeleteSticker={(id) => onDeletePageSticker?.(page.id, id)}
@@ -359,6 +363,7 @@ export const PageContent = memo(function PageContent({
           stickers={page.stickers || []}
           interactive={interactive}
           selectedStickerId={selectedStickerId}
+          holoState={holoState}
           onSelectSticker={onSelectSticker}
           onUpdateSticker={(id, patch) => onUpdatePageSticker?.(page.id, id, patch)}
           onDeleteSticker={(id) => onDeletePageSticker?.(page.id, id)}
@@ -461,6 +466,7 @@ export const PageContent = memo(function PageContent({
         stickers={page.stickers || []}
         interactive={interactive}
         selectedStickerId={selectedStickerId}
+        holoState={holoState}
         onSelectSticker={onSelectSticker}
         onUpdateSticker={(id, patch) => onUpdatePageSticker?.(page.id, id, patch)}
         onDeleteSticker={(id) => onDeletePageSticker?.(page.id, id)}

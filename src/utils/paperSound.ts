@@ -12,7 +12,10 @@ const MUTE_KEY = 'folio-sound-muted';
 let audioCtx: AudioContext | null = null;
 let cachedMuted: boolean | null = null;
 const decodedBuffers = new Map<string, AudioBuffer>();
+const rawBuffers = new Map<string, ArrayBuffer>();
+const fallbackElements = new Map<string, HTMLAudioElement>();
 let loadingPromise: Promise<void> | null = null;
+let prefetchStarted = false;
 
 export function isSoundMuted(): boolean {
   if (cachedMuted !== null) return cachedMuted;
@@ -48,13 +51,41 @@ function getContext(): AudioContext | null {
   return audioCtx;
 }
 
-async function decodeAsset(ctx: AudioContext, url: string): Promise<void> {
-  if (decodedBuffers.has(url)) return;
+async function prefetchAsset(url: string): Promise<void> {
+  if (rawBuffers.has(url)) return;
   try {
     const res = await fetch(url);
     if (!res.ok) return;
-    const arr = await res.arrayBuffer();
-    const buf = await ctx.decodeAudioData(arr);
+    rawBuffers.set(url, await res.arrayBuffer());
+  } catch {
+    // ignore network errors
+  }
+}
+
+function ensureFallbackElements(): void {
+  if (typeof window === 'undefined') return;
+  for (const url of [pageFlipUrl, bookOpenUrl, bookCloseUrl]) {
+    if (!fallbackElements.has(url)) {
+      const el = new Audio(url);
+      el.preload = 'auto';
+      el.load();
+      fallbackElements.set(url, el);
+    }
+  }
+}
+
+async function decodeAsset(ctx: AudioContext, url: string): Promise<void> {
+  if (decodedBuffers.has(url)) return;
+  try {
+    let arr = rawBuffers.get(url);
+    if (!arr) {
+      const res = await fetch(url);
+      if (!res.ok) return;
+      arr = await res.arrayBuffer();
+      rawBuffers.set(url, arr);
+    }
+    // Clone buffer because decodeAudioData detaches its input
+    const buf = await ctx.decodeAudioData(arr.slice(0));
     decodedBuffers.set(url, buf);
   } catch {
     // fallback handled by HTMLAudioElement
@@ -71,8 +102,16 @@ function ensureBuffersLoaded(): void {
   ]).then(() => {});
 }
 
-// Preload gently on first user pointer interaction so every flip is zero-latency
-if (typeof window !== 'undefined') {
+// Eagerly prefetch tiny MP3 bytes (24 KB total) & warm audio elements so the VERY FIRST click plays immediately
+if (typeof window !== 'undefined' && !prefetchStarted) {
+  prefetchStarted = true;
+  ensureFallbackElements();
+  void Promise.all([
+    prefetchAsset(pageFlipUrl),
+    prefetchAsset(bookOpenUrl),
+    prefetchAsset(bookCloseUrl),
+  ]);
+
   const unlock = () => {
     ensureBuffersLoaded();
     window.removeEventListener('pointerdown', unlock);
@@ -85,6 +124,7 @@ if (typeof window !== 'undefined') {
 function playClip(url: string, volume: number, rateMin: number, rateMax: number): void {
   if (isSoundMuted()) return;
   const rate = rateMin + Math.random() * (rateMax - rateMin);
+  const clampedVol = Math.max(0, Math.min(1, volume));
   const ctx = getContext();
 
   if (ctx) {
@@ -96,7 +136,7 @@ function playClip(url: string, volume: number, rateMin: number, rateMax: number)
         src.playbackRate.setValueAtTime(rate, ctx.currentTime);
 
         const gain = ctx.createGain();
-        gain.gain.setValueAtTime(volume, ctx.currentTime);
+        gain.gain.setValueAtTime(clampedVol, ctx.currentTime);
 
         src.connect(gain);
         gain.connect(ctx.destination);
@@ -111,9 +151,11 @@ function playClip(url: string, volume: number, rateMin: number, rateMax: number)
   }
 
   try {
-    const el = new Audio(url);
-    el.volume = Math.max(0, Math.min(1, volume));
+    const base = fallbackElements.get(url);
+    const el = base ? (base.cloneNode() as HTMLAudioElement) : new Audio(url);
+    el.volume = clampedVol;
     el.playbackRate = rate;
+    el.currentTime = 0;
     void el.play().catch(() => {});
   } catch {
     // ignore autoplay blocks
@@ -134,8 +176,8 @@ export function playPageSettleSound(): void {
 /** Subtle, warm hardcover book opening / closing Foley recording */
 export function playCoverSound(opening: boolean): void {
   if (opening) {
-    playClip(bookOpenUrl, 0.28, 0.94, 1.03);
+    playClip(bookOpenUrl, 0.65, 0.96, 1.03);
   } else {
-    playClip(bookCloseUrl, 0.26, 0.96, 1.04);
+    playClip(bookCloseUrl, 0.58, 0.96, 1.03);
   }
 }
