@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useMemo, useRef, type ReactNode } from 'react';
 
-export const CURL_STRIPS = 10;
+export const CURL_STRIPS = 16;
 
 export interface FlexibleLeafHandle {
   applyCurl: (progress: number, grabY?: number) => void;
@@ -16,9 +16,49 @@ interface FlexibleLeafProps {
 }
 
 /**
- * Articulated multi-strip 3D paper sheet that physically peels, bows, waves, and unbends
- * like real supple cotton-rag paper — driven directly via DOM refs in requestAnimationFrame
- * for silky 60fps mobile & desktop flips with zero React re-render churn.
+ * Evaluates a single unbroken light/shadow alpha across normalized page width t ∈ [0..1]
+ * (0 = spine, 1 = outer edge). Using edge(t0) -> edge(t1) per strip guarantees adjacent
+ * strips share the EXACT same color at every join — zero vertical stripe seams!
+ */
+function sampleFrontShade(t: number, p: number, bell: number): number {
+  const sinArc = Math.sin(p * Math.PI);
+  // Soft crease darkening near the spine lifting cleanly into open studio light near edge
+  const spineShadow = Math.pow(1 - t, 1.8) * sinArc * 0.2;
+  // Subtle rounded bend shadow rolling outward across the page crest
+  const crestCenter = Math.max(0.12, Math.min(0.88, 1 - p * 0.72));
+  const dist = (t - crestCenter) / 0.34;
+  const rollingShadow = Math.exp(-dist * dist) * bell * 0.14;
+  return Math.max(0, Math.min(0.32, spineShadow + rollingShadow));
+}
+
+function sampleFrontHighlight(t: number, p: number, bell: number): number {
+  const crestCenter = Math.max(0.08, Math.min(0.92, 0.88 - p * 0.62));
+  const dist = (t - crestCenter) / 0.22;
+  return Math.max(0, Math.min(0.22, Math.exp(-dist * dist) * bell * 0.16));
+}
+
+function sampleBackShade(t: number, p: number, bell: number): number {
+  // On the reverse side, t=0 is still closest to the spine for left-hinged leaves
+  const spineShadow = Math.pow(1 - t, 1.6) * bell * 0.18;
+  const crestCenter = Math.max(0.15, Math.min(0.85, p * 0.7));
+  const dist = (t - crestCenter) / 0.36;
+  const rollingShadow = Math.exp(-dist * dist) * bell * 0.11;
+  return Math.max(0, Math.min(0.28, spineShadow + rollingShadow));
+}
+
+function rgbaShadeString(dark: number, light: number): string {
+  // Blend subtle warm studio highlight against dark paper shadow into a single seamless pixel color
+  if (light >= dark) {
+    const a = Math.min(0.22, light - dark * 0.5);
+    return `rgba(255, 252, 245, ${a.toFixed(4)})`;
+  }
+  const a = Math.min(0.32, dark - light * 0.45);
+  return `rgba(26, 20, 14, ${a.toFixed(4)})`;
+}
+
+/**
+ * Seamless 16-strip articulated 3D bending paper leaf.
+ * Continuous edge-matched gradients + non-overlapping shade layers eliminate all vertical crease lines.
  */
 export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
   function FlexibleLeaf(
@@ -30,8 +70,6 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
     const backShadeRefs = useRef<(HTMLDivElement | null)[]>([]);
 
     const isLeftHinge = hinge === 'left';
-
-    // Pre-compute static strip indices once
     const indices = useMemo(
       () => Array.from({ length: CURL_STRIPS }, (_, i) => i),
       []
@@ -41,75 +79,66 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
       const p = Math.max(0, Math.min(1, rawProgress));
       const sign = isLeftHinge ? -1 : 1;
 
-      // Normalized vertical drag bias (-1 top corner, 0 center, +1 bottom corner)
       const vBias = Math.max(-1, Math.min(1, (grabY - 0.5) * 2));
       const bell = Math.sin(p * Math.PI);
 
-      // Root spine angle eases gently at start so the outer edge lifts & curls FIRST
-      const rootMag = Math.pow(p, 1.2) * 180;
+      // Gentle spine lag so outer edge peels up first, arches smoothly, and lands flat
+      const rootMag = Math.pow(p, 1.18) * 180;
+      const peel = Math.sin(Math.pow(p, 0.72) * Math.PI) * Math.pow(1 - p, 0.75);
+      const trail = bell * Math.pow(p, 0.9);
+      const rootCornerTiltX = vBias * bell * 7.5;
+      const rootCornerTiltZ = sign * vBias * bell * 3.0;
+      const rootLift = bell * 16;
 
-      // Early concave scoop peel -> mid arch -> late trailing air wave -> flat settle
-      const peel = Math.sin(Math.pow(p, 0.68) * Math.PI) * Math.pow(1 - p, 0.72);
-      const trail = bell * Math.pow(p, 0.88);
-      const rootCornerTiltX = vBias * bell * 9.5;
-      const rootCornerTiltZ = sign * vBias * bell * 3.8;
-      const rootLift = bell * 18;
-
-      let cumulativeDeg = 0;
+      // Exact per-strip step scaled for 16 smooth segments (zero jagged kinks)
+      const baseDelta = sign * (peel * 6.4 - trail * 8.2);
 
       for (let i = 0; i < CURL_STRIPS; i++) {
         const el = stripRefs.current[i];
         if (!el) continue;
 
-        const t = i / (CURL_STRIPS - 1);
-        let localDeg: number;
+        const t0 = i / CURL_STRIPS;
+        const t1 = (i + 1) / CURL_STRIPS;
+        const tMid = (t0 + t1) * 0.5;
 
         if (i === 0) {
-          localDeg = sign * rootMag;
-          el.style.transform = `translate3d(0, 0, ${rootLift.toFixed(2)}px) rotateX(${rootCornerTiltX.toFixed(2)}deg) rotateZ(${rootCornerTiltZ.toFixed(2)}deg) rotateY(${localDeg.toFixed(2)}deg)`;
+          el.style.transform = `translate3d(0, 0, ${rootLift.toFixed(2)}px) rotateX(${rootCornerTiltX.toFixed(2)}deg) rotateZ(${rootCornerTiltZ.toFixed(2)}deg) rotateY(${(sign * rootMag).toFixed(2)}deg)`;
         } else {
-          // Outer strips curve more sharply than inner spine strips for realistic 200gsm paper stiffness
-          const flexWeight = 0.52 + t * 1.15;
-          // Early peel bends outer edge toward viewer (+Z); late trail drags outer edge back in an S-wave
-          const deltaMag = peel * 10.5 - trail * 13.5;
-          localDeg = sign * deltaMag * flexWeight;
-          // Subtle ripple flare at the very tip
-          const tipFlutter = i >= CURL_STRIPS - 2 ? sign * bell * Math.sin(p * Math.PI * 2) * 2.2 : 0;
-          el.style.transform = `rotateY(${(localDeg + tipFlutter).toFixed(2)}deg)`;
+          // Smooth quadratic flexibility profile — no harsh jumps between adjacent strips
+          const flexWeight = 0.55 + tMid * 0.85;
+          const localDeg = baseDelta * flexWeight;
+          el.style.transform = `rotateY(${localDeg.toFixed(3)}deg)`;
         }
 
-        cumulativeDeg += localDeg;
-
-        // Per-strip realistic curved shading + rolling specular paper crest
-        const absAngle = Math.abs(cumulativeDeg);
-        const rad = (Math.min(180, absAngle) * Math.PI) / 180;
-        const slopeShadow = Math.sin(rad);
-        const curvatureIntensity = Math.min(1, Math.abs(peel - trail) * 1.6 + bell * 0.4);
-
+        // Seamless continuous gradient: strip i ends on EXACT SAME rgba as strip i+1 starts!
         const fShade = frontShadeRefs.current[i];
         if (fShade) {
-          // Subtle shadow rises as strip faces away from overhead studio light
-          const darkness = Math.max(0, Math.min(0.42, slopeShadow * (0.14 + 0.18 * t) + curvatureIntensity * 0.08));
-          const shine = Math.max(0, Math.sin(rad * 2) * 0.22 * (1 - t * 0.35));
+          const c0 = rgbaShadeString(
+            sampleFrontShade(t0, p, bell),
+            sampleFrontHighlight(t0, p, bell)
+          );
+          const c1 = rgbaShadeString(
+            sampleFrontShade(t1, p, bell),
+            sampleFrontHighlight(t1, p, bell)
+          );
           fShade.style.background = isLeftHinge
-            ? `linear-gradient(90deg, rgba(22,18,13,${(darkness * 0.92).toFixed(3)}) 0%, rgba(255,252,244,${shine.toFixed(3)}) 52%, rgba(22,18,13,${(darkness * 0.65).toFixed(3)}) 100%)`
-            : `linear-gradient(270deg, rgba(22,18,13,${(darkness * 0.92).toFixed(3)}) 0%, rgba(255,252,244,${shine.toFixed(3)}) 52%, rgba(22,18,13,${(darkness * 0.65).toFixed(3)}) 100%)`;
+            ? `linear-gradient(90deg, ${c0} 0%, ${c1} 100%)`
+            : `linear-gradient(270deg, ${c0} 0%, ${c1} 100%)`;
         }
 
         const bShade = backShadeRefs.current[i];
         if (bShade) {
-          const backDark = Math.max(0, Math.min(0.38, slopeShadow * (0.12 + 0.14 * (1 - t)) + 0.04 * bell));
-          const backShine = Math.max(0, Math.sin(rad * 1.8) * 0.18);
+          const c0 = rgbaShadeString(sampleBackShade(t0, p, bell), 0);
+          const c1 = rgbaShadeString(sampleBackShade(t1, p, bell), 0);
           bShade.style.background = isLeftHinge
-            ? `linear-gradient(270deg, rgba(22,18,13,${backDark.toFixed(3)}) 0%, rgba(255,252,244,${backShine.toFixed(3)}) 50%, rgba(22,18,13,${(backDark * 0.72).toFixed(3)}) 100%)`
-            : `linear-gradient(90deg, rgba(22,18,13,${backDark.toFixed(3)}) 0%, rgba(255,252,244,${backShine.toFixed(3)}) 50%, rgba(22,18,13,${(backDark * 0.72).toFixed(3)}) 100%)`;
+            ? `linear-gradient(270deg, ${c0} 0%, ${c1} 100%)`
+            : `linear-gradient(90deg, ${c0} 0%, ${c1} 100%)`;
         }
       }
     };
 
     useImperativeHandle(ref, () => ({ applyCurl }));
 
-    // Recursive nested articulated strip renderer (NO overflow:hidden on hinged wrapper!)
     const renderStrip = (index: number): ReactNode => {
       if (index >= CURL_STRIPS) return null;
 
@@ -119,10 +148,9 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
       const frontSliceIndex = isLeftHinge ? index : CURL_STRIPS - 1 - index;
       const backSliceIndex = isLeftHinge ? CURL_STRIPS - 1 - index : index;
 
-      // Initial transforms prevent flash before first rAF tick
       const sign = isLeftHinge ? -1 : 1;
       const initTransform = isRoot
-        ? `rotateY(${(sign * Math.pow(initialProgress, 1.2) * 180).toFixed(2)}deg)`
+        ? `rotateY(${(sign * Math.pow(initialProgress, 1.18) * 180).toFixed(2)}deg)`
         : 'rotateY(0deg)';
 
       return (
@@ -141,12 +169,12 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
             willChange: 'transform',
           }}
         >
-          {/* Front paper face slice (overflow-hidden stays strictly inside this sibling!) */}
+          {/* Opaque front paper slice — tiny 0.5px tuck strictly on trailing edge closes sub-pixel gaps */}
           <div
             className="backface-hidden pointer-events-none absolute top-0 bottom-0 overflow-hidden"
             style={{
-              left: '-0.6px',
-              right: '-0.6px',
+              left: isLeftHinge ? '0px' : '-0.5px',
+              right: isLeftHinge ? '-0.5px' : '0px',
               backgroundColor: paperBg,
             }}
           >
@@ -159,21 +187,26 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
             >
               {frontNode}
             </div>
+            {/* Non-overlapping continuous lighting overlay (exact 0..100% strip bounds) */}
             <div
               ref={(el) => {
                 frontShadeRefs.current[index] = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-30"
+              className="pointer-events-none absolute inset-y-0 left-0 right-0 z-30"
+              style={{
+                right: isLeftHinge ? '0.5px' : '0px',
+                left: isLeftHinge ? '0px' : '0.5px',
+              }}
             />
           </div>
 
-          {/* Back paper face slice (180deg flipped reverse side of the sheet) */}
+          {/* Opaque back paper slice (180deg reverse face) */}
           <div
             className="backface-hidden pointer-events-none absolute top-0 bottom-0 overflow-hidden"
             style={{
-              left: '-0.6px',
-              right: '-0.6px',
+              left: isLeftHinge ? '-0.5px' : '0px',
+              right: isLeftHinge ? '0px' : '-0.5px',
               backgroundColor: paperBg,
               transform: 'rotateY(180deg)',
             }}
@@ -192,17 +225,19 @@ export const FlexibleLeaf = forwardRef<FlexibleLeafHandle, FlexibleLeafProps>(
                 backShadeRefs.current[index] = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-30"
+              className="pointer-events-none absolute inset-y-0 left-0 right-0 z-30"
+              style={{
+                left: isLeftHinge ? '0.5px' : '0px',
+                right: isLeftHinge ? '0px' : '0.5px',
+              }}
             />
           </div>
 
-          {/* Nested child strip continues the seamless 3D paper curve */}
           {renderStrip(index + 1)}
         </div>
       );
     };
 
-    // Touch indices memo to keep eslint calm if unused otherwise
     void indices;
 
     return <>{renderStrip(0)}</>;
