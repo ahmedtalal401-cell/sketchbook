@@ -26,6 +26,7 @@ import {
   parseImportedSketchbook,
   saveSketchbook,
 } from './utils/storage';
+import { isSoundMuted, playCoverSound, setSoundMuted } from './utils/paperSound';
 import { TopBar } from './components/TopBar';
 import { ClosedBook } from './components/ClosedBook';
 import { OpenBook } from './components/OpenBook';
@@ -51,6 +52,7 @@ export default function App() {
   const [stickerModalOpen, setStickerModalOpen] = useState(false);
   const [stickerDefaultTargetKey, setStickerDefaultTargetKey] = useState<string>('cover');
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
   const [notice, setNotice] = useState<string | null>(null);
 
   const openTimerRef = useRef<number | null>(null);
@@ -138,6 +140,7 @@ export default function App() {
 
   const handleOpenBook = useCallback(() => {
     if (isOpen || isOpeningAnim) return;
+    playCoverSound(true);
     setIsOpeningAnim(true);
     openTimerRef.current = window.setTimeout(() => {
       setIsOpeningAnim(false);
@@ -147,11 +150,20 @@ export default function App() {
 
   const handleToggleOpen = useCallback(() => {
     if (isOpen) {
+      playCoverSound(false);
       setIsOpen(false);
     } else {
       handleOpenBook();
     }
   }, [handleOpenBook, isOpen]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundMutedState((prev) => {
+      const next = !prev;
+      setSoundMuted(next);
+      return next;
+    });
+  }, []);
 
   const handleUpdateSettings = useCallback((patch: Partial<BookSettings>) => {
     setData((prev) => ({
@@ -436,6 +448,8 @@ export default function App() {
       target: StickerTarget;
       imageUrl: string;
       finish: StickerFinish;
+      holographic: boolean;
+      puffy: boolean;
       saveToTray: boolean;
     }) => {
       const id = `stk-${Date.now()}`;
@@ -457,6 +471,8 @@ export default function App() {
             scale: 0.28,
             rotation: ((prevList.length % 3) - 1) * 7,
             finish: payload.finish,
+            holographic: payload.holographic,
+            puffy: payload.puffy,
             zIndex: prevList.length,
           };
           return {
@@ -482,6 +498,8 @@ export default function App() {
             scale: 0.28,
             rotation: ((prevList.length % 3) - 1) * 6,
             finish: payload.finish,
+            holographic: payload.holographic,
+            puffy: payload.puffy,
             zIndex: prevList.length,
           };
           return { ...p, stickers: [...prevList, nextSticker] };
@@ -586,7 +604,7 @@ export default function App() {
     setData(createSeedSketchbook());
     setCurrentSpreadIndex(0);
     setSettingsOpen(false);
-    showNotice('Restored sample sketchbook');
+    showNotice('Reset to clean blank sketchbook');
   }, [showNotice]);
 
   const isDark = data.settings.studioTheme === 'dark';
@@ -601,6 +619,7 @@ export default function App() {
         title={data.settings.title}
         isOpen={isOpen}
         studioTheme={data.settings.studioTheme}
+        soundMuted={soundMuted}
         onToggleOpen={() => {
           setSelectedStickerId(null);
           handleToggleOpen();
@@ -619,6 +638,7 @@ export default function App() {
           setSettingsOpen(true);
         }}
         onToggleTheme={handleToggleTheme}
+        onToggleSound={handleToggleSound}
       />
 
       {/* Main Studio Stage — centered floating closed A5 sketchbook or open double-page spread */}
@@ -637,6 +657,10 @@ export default function App() {
             onSelectSticker={setSelectedStickerId}
             onUpdateCoverSticker={handleUpdateCoverSticker}
             onDeleteCoverSticker={handleDeleteCoverSticker}
+            onOpenEmboss={() => {
+              setSelectedStickerId(null);
+              setSettingsOpen(true);
+            }}
             onOpen={() => {
               setSelectedStickerId(null);
               handleOpenBook();
@@ -652,6 +676,7 @@ export default function App() {
             onChangeSpread={setCurrentSpreadIndex}
             onCloseBook={() => {
               setSelectedStickerId(null);
+              playCoverSound(false);
               setIsOpen(false);
             }}
             onToggleBookmark={handleToggleBookmark}

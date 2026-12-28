@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, RotateCcw } from 'lucide-react';
-import type { BookSettings, StickerItem } from '../types/sketchbook';
+import { BookOpen, RotateCcw, Stamp } from 'lucide-react';
+import type { BookSettings, EmbossFont, EmbossMode, FoilStyle, StickerItem } from '../types/sketchbook';
 import { COVER_LEATHER_TEXTURE, CREAM_PAPER_TEXTURE } from '../data/seedSketchbook';
 import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
 import { StickerLayer } from './StickerLayer';
@@ -13,7 +13,27 @@ interface ClosedBookProps {
   onSelectSticker: (id: string | null) => void;
   onUpdateCoverSticker: (id: string, patch: Partial<StickerItem>) => void;
   onDeleteCoverSticker: (id: string) => void;
+  onOpenEmboss: () => void;
   onOpen: () => void;
+}
+
+export function getCoverStampClass(foilStyle: FoilStyle, embossMode: EmbossMode = 'debossed'): string {
+  const prefix = embossMode === 'embossed' ? 'embossed' : 'debossed';
+  return `${prefix}-${foilStyle}`;
+}
+
+export function getCoverFontClass(embossFont: EmbossFont = 'serif'): string {
+  if (embossFont === 'mono') return 'font-mono';
+  if (embossFont === 'sans') return 'font-sans';
+  return 'font-serif';
+}
+
+export function getBorderFoilColor(foilStyle: FoilStyle): string {
+  if (foilStyle === 'gold') return 'rgba(218, 188, 124, 0.34)';
+  if (foilStyle === 'silver') return 'rgba(214, 212, 206, 0.3)';
+  if (foilStyle === 'rose') return 'rgba(218, 168, 156, 0.32)';
+  if (foilStyle === 'holo') return 'rgba(196, 181, 253, 0.36)';
+  return 'rgba(0, 0, 0, 0.58)';
 }
 
 const MAX_RX = 48;
@@ -27,6 +47,7 @@ export function ClosedBook({
   onSelectSticker,
   onUpdateCoverSticker,
   onDeleteCoverSticker,
+  onOpenEmboss,
   onOpen,
 }: ClosedBookProps) {
   const ribbon = getRibbonHex(settings.ribbonColor);
@@ -141,12 +162,9 @@ export function ClosedBook({
   const normalizedYaw = ((orbit.ry % 360) + 360) % 360;
   const isShowingBack = normalizedYaw > 90 && normalizedYaw < 270;
 
-  const foilClass =
-    settings.foilStyle === 'gold'
-      ? 'debossed-gold'
-      : settings.foilStyle === 'silver'
-      ? 'debossed-silver'
-      : 'debossed-blind';
+  const foilClass = getCoverStampClass(settings.foilStyle, settings.embossMode);
+  const coverFont = getCoverFontClass(settings.embossFont);
+  const borderColor = getBorderFoilColor(settings.foilStyle);
 
   const thicknessPx = Math.min(26, Math.max(18, Math.round(16 + pageCount * 0.7)));
   const halfDepth = thicknessPx / 2;
@@ -397,47 +415,53 @@ export function ClosedBook({
               />
               {/* Spine hinge groove */}
               <div className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 left-[14px] w-[7px] opacity-85" />
-              {/* Subtle debossed border */}
+              {/* Subtle debossed/embossed border */}
               <div
                 className="pointer-events-none absolute inset-y-[24px] left-[34px] right-[24px] rounded-[2px]"
                 style={{
-                  border:
-                    settings.foilStyle === 'gold'
-                      ? '1px solid rgba(201, 174, 120, 0.28)'
-                      : settings.foilStyle === 'silver'
-                      ? '1px solid rgba(200, 197, 190, 0.24)'
-                      : '1px solid rgba(0, 0, 0, 0.55)',
+                  border: `1px solid ${borderColor}`,
                   boxShadow:
-                    'inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 0 rgba(255,255,255,0.04)',
+                    settings.embossMode === 'embossed'
+                      ? 'inset 0 1px 0 rgba(255,255,255,0.1), 0 1px 2px rgba(0,0,0,0.75)'
+                      : 'inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 0 rgba(255,255,255,0.04)',
                 }}
               />
-              {/* Debossed cover text */}
+              {/* Embossed / debossed cover text */}
               <div className="pointer-events-none absolute inset-y-0 left-[36px] right-[26px] flex flex-col items-center justify-between py-[18%] text-center">
-                <div className={`font-serif text-[11px] tracking-[0.26em] uppercase ${foilClass} opacity-80`}>
+                <div className={`${coverFont} text-[11px] tracking-[0.26em] uppercase ${foilClass} opacity-90`}>
                   {settings.owner}
                 </div>
-                <div className="flex flex-col items-center gap-3">
-                  <h1 className={`font-serif text-[clamp(1.6rem,2.6vw,2.15rem)] font-medium tracking-[0.04em] leading-tight ${foilClass}`}>
+                <div className="flex flex-col items-center gap-2.5">
+                  <h1 className={`${coverFont} text-[clamp(1.55rem,2.6vw,2.15rem)] font-medium tracking-[0.04em] leading-tight ${foilClass}`}>
                     {settings.title}
                   </h1>
                   <div
-                    className="h-[1px] w-8 opacity-40"
+                    className="h-[1px] w-8 opacity-45"
                     style={{
                       backgroundColor:
                         settings.foilStyle === 'gold'
-                          ? '#c9ae78'
+                          ? '#d2b476'
                           : settings.foilStyle === 'silver'
-                          ? '#c8c5be'
+                          ? '#cecbc4'
+                          : settings.foilStyle === 'rose'
+                          ? '#cfa093'
+                          : settings.foilStyle === 'holo'
+                          ? '#c4b5fd'
                           : '#000',
                     }}
                   />
                   {settings.subtitle && (
-                    <p className={`font-serif text-sm italic tracking-[0.08em] ${foilClass} opacity-85`}>
+                    <p className={`${coverFont} text-sm italic tracking-[0.08em] ${foilClass} opacity-90`}>
                       {settings.subtitle}
                     </p>
                   )}
+                  {settings.embossNote && (
+                    <p className={`${coverFont} mt-1 max-w-[18ch] text-[11.5px] tracking-[0.12em] ${foilClass} opacity-85`}>
+                      {settings.embossNote}
+                    </p>
+                  )}
                 </div>
-                <div className={`font-mono text-[10px] tracking-[0.18em] tabular-nums ${foilClass} opacity-75`}>
+                <div className={`font-mono text-[10px] tracking-[0.18em] tabular-nums ${foilClass} opacity-80`}>
                   A5 · {settings.year}
                 </div>
               </div>
@@ -473,7 +497,7 @@ export function ClosedBook({
         </div>
       </div>
 
-      {/* Minimal Orbit & Open Controls below the floating book */}
+      {/* Minimal Orbit, Emboss & Open Controls below the floating book */}
       <div className="mt-16 flex flex-wrap items-center justify-center gap-2 text-xs text-stone-600 dark:text-stone-400">
         <button
           type="button"
@@ -482,6 +506,15 @@ export function ClosedBook({
         >
           <BookOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
           <span>Open Book</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenEmboss}
+          className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-stone-900/15 bg-white/60 px-3.5 py-1.5 font-medium text-stone-700 backdrop-blur-sm transition-colors hover:border-stone-900/35 hover:text-stone-950 dark:border-white/15 dark:bg-white/5 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Stamp className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <span>Emboss Name</span>
         </button>
 
         <button

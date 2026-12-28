@@ -1,5 +1,5 @@
 import type { SketchbookData } from '../types/sketchbook';
-import { createSeedSketchbook } from '../data/seedSketchbook';
+import { createSeedSketchbook, DEFAULT_SCAN_ADJUSTMENTS, LEGACY_SEED_PAGE_IDS } from '../data/seedSketchbook';
 
 const DB_NAME = 'folio-sketchbook-db';
 const DB_VERSION = 1;
@@ -20,6 +20,43 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+function migrateLegacyData(data: SketchbookData): SketchbookData {
+  // Strip any legacy pre-seeded AI demo sketches while keeping every user-added sketch, sticker, and setting
+  const filteredPages = (data.pages || []).filter((p) => {
+    if (LEGACY_SEED_PAGE_IDS.has(p.id)) return false;
+    if (p.imageUrl && p.imageUrl.startsWith('/src/assets/images/sketch_')) return false;
+    return true;
+  });
+
+  // Ensure enough clean blank pages exist if stripping removed everything after the title page
+  const now = new Date().toISOString();
+  const pages = [...filteredPages];
+  while (pages.length < 4) {
+    pages.push({
+      id: `page-blank-init-${pages.length}`,
+      createdAt: now,
+      kind: 'blank',
+      pageGuide: data.settings?.defaultPageGuide || 'blank',
+      scan: { ...DEFAULT_SCAN_ADJUSTMENTS },
+    });
+  }
+
+  // Also tidy default placeholder copy if it still references the old demo
+  const settings = {
+    ...data.settings,
+    embossMode: data.settings.embossMode || 'debossed',
+    embossFont: data.settings.embossFont || 'serif',
+    bookmarkPageIndex: Math.min(data.settings.bookmarkPageIndex || 0, Math.max(0, pages.length - 1)),
+  };
+
+  return {
+    ...data,
+    version: Math.max(data.version || 1, 3),
+    settings,
+    pages,
+  };
+}
+
 export async function loadSketchbook(): Promise<SketchbookData> {
   try {
     const db = await openDB();
@@ -29,7 +66,7 @@ export async function loadSketchbook(): Promise<SketchbookData> {
       const req = store.get(RECORD_KEY);
       req.onsuccess = () => {
         if (req.result && req.result.pages && req.result.settings) {
-          resolve(req.result as SketchbookData);
+          resolve(migrateLegacyData(req.result as SketchbookData));
         } else {
           resolve(createSeedSketchbook());
         }

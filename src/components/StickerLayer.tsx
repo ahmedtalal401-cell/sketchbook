@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef } from 'react';
-import { Check, Layers, Minus, Plus, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
+import { Check, Layers, Minus, Plus, RotateCcw, RotateCw, Sparkles, Trash2 } from 'lucide-react';
 import type { StickerFinish, StickerItem } from '../types/sketchbook';
 
 interface StickerLayerProps {
@@ -17,6 +17,30 @@ const FINISH_LABEL: Record<StickerFinish, string> = {
   raw: 'Clean',
   blend: 'Stamp',
 };
+
+export function getStickerFilter(
+  finish: StickerFinish,
+  holographic?: boolean,
+  puffy?: boolean
+): string {
+  const diecutRim =
+    finish === 'diecut'
+      ? puffy
+        ? 'drop-shadow(1.5px 0 0 rgba(255,255,255,0.98)) drop-shadow(-1.5px 0 0 rgba(255,255,255,0.98)) drop-shadow(0 1.5px 0 rgba(255,255,255,0.98)) drop-shadow(0 -1.5px 0 rgba(255,255,255,0.98)) '
+        : 'drop-shadow(1px 0 0 rgba(255,255,255,0.96)) drop-shadow(-1px 0 0 rgba(255,255,255,0.96)) drop-shadow(0 1px 0 rgba(255,255,255,0.96)) drop-shadow(0 -1px 0 rgba(255,255,255,0.96)) '
+      : '';
+
+  if (finish === 'blend' && !puffy && !holographic) {
+    return 'contrast(1.06) brightness(1.04)';
+  }
+
+  const puffyShadow = puffy
+    ? 'drop-shadow(0 2px 0 rgba(255,255,255,0.4)) drop-shadow(0 7px 6px rgba(0,0,0,0.34)) drop-shadow(0 12px 14px rgba(0,0,0,0.22))'
+    : 'drop-shadow(0 4px 8px rgba(0,0,0,0.26))';
+
+  const holoBoost = holographic ? ' saturate(1.16) contrast(1.06)' : '';
+  return `${diecutRim}${puffyShadow}${holoBoost}`;
+}
 
 export const StickerLayer = memo(function StickerLayer({
   stickers,
@@ -42,7 +66,7 @@ export const StickerLayer = memo(function StickerLayer({
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, sticker: StickerItem) => {
       if (!interactive) return;
-      e.stopPropagation(); // Never trigger page flip or cover open when touching a sticker
+      e.stopPropagation();
       onSelectSticker?.(sticker.id);
 
       const container = containerRef.current;
@@ -114,15 +138,12 @@ export const StickerLayer = memo(function StickerLayer({
       {stickers.map((sticker) => {
         const isSelected = interactive && selectedStickerId === sticker.id;
         const finish: StickerFinish = sticker.finish || 'diecut';
-        const isDiecut = finish === 'diecut';
         const isBlend = finish === 'blend';
+        const isHolo = Boolean(sticker.holographic);
+        const isPuffy = Boolean(sticker.puffy);
 
-        const filterCss = isDiecut
-          ? 'drop-shadow(1px 0 0 rgba(255,255,255,0.96)) drop-shadow(-1px 0 0 rgba(255,255,255,0.96)) drop-shadow(0 1px 0 rgba(255,255,255,0.96)) drop-shadow(0 -1px 0 rgba(255,255,255,0.96)) drop-shadow(0 4px 7px rgba(0,0,0,0.28))'
-          : isBlend
-          ? 'contrast(1.06) brightness(1.04)'
-          : 'drop-shadow(0 4px 8px rgba(0,0,0,0.26))';
-
+        const filterCss = getStickerFilter(finish, isHolo, isPuffy);
+        const maskCss = `url("${sticker.imageUrl}")`;
         const toolbarBelow = sticker.y < 24;
 
         return (
@@ -148,13 +169,16 @@ export const StickerLayer = memo(function StickerLayer({
               e.stopPropagation();
             }}
           >
-            {/* Inner rotated sticker body */}
+            {/* Inner rotated sticker body with silhouette-masked Holo & Puffy 3D layers */}
             <div
               className={`relative transition-shadow duration-150 ${
-                isSelected ? 'rounded-md ring-1 ring-stone-900/55 ring-offset-2 ring-offset-transparent dark:ring-white/70' : ''
+                isSelected
+                  ? 'rounded-md ring-1 ring-stone-900/55 ring-offset-2 ring-offset-transparent dark:ring-white/70'
+                  : ''
               }`}
               style={{
-                transform: `rotate(${sticker.rotation}deg)`,
+                transform: `rotate(${sticker.rotation}deg)${isPuffy ? ' scale(1.03)' : ''}`,
+                filter: filterCss,
               }}
             >
               <img
@@ -164,10 +188,43 @@ export const StickerLayer = memo(function StickerLayer({
                 decoding="async"
                 className="pointer-events-none block h-auto w-full select-none object-contain"
                 style={{
-                  mixBlendMode: isBlend ? 'multiply' : 'normal',
-                  filter: filterCss,
+                  mixBlendMode: isBlend && !isHolo && !isPuffy ? 'multiply' : 'normal',
                 }}
               />
+
+              {/* Masked prismatic holographic rainbow foil */}
+              {isHolo && (
+                <div
+                  aria-hidden="true"
+                  className="sticker-holo-overlay pointer-events-none absolute inset-0"
+                  style={{
+                    WebkitMaskImage: maskCss,
+                    maskImage: maskCss,
+                  }}
+                />
+              )}
+
+              {/* Masked 3D raised puffy dome lighting & specular gloss */}
+              {isPuffy && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="sticker-puffy-overlay pointer-events-none absolute inset-0"
+                    style={{
+                      WebkitMaskImage: maskCss,
+                      maskImage: maskCss,
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="sticker-puffy-gloss pointer-events-none absolute inset-0"
+                    style={{
+                      WebkitMaskImage: maskCss,
+                      maskImage: maskCss,
+                    }}
+                  />
+                </>
+              )}
             </div>
 
             {/* Minimal floating control strip when sticker is selected */}
@@ -246,6 +303,31 @@ export const StickerLayer = memo(function StickerLayer({
                 >
                   <Layers className="h-3 w-3" strokeWidth={1.8} />
                   <span>{FINISH_LABEL[finish]}</span>
+                </button>
+                <button
+                  type="button"
+                  title="Toggle holographic rainbow sheen"
+                  aria-label="Toggle holographic finish"
+                  onClick={() => onUpdateSticker(sticker.id, { holographic: !isHolo })}
+                  className={`flex h-7 items-center gap-1 rounded-full px-2 text-[10.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    isHolo
+                      ? 'bg-gradient-to-r from-pink-300 via-emerald-200 to-sky-300 text-stone-950'
+                      : 'hover:bg-white/15'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" strokeWidth={1.8} />
+                  <span>Holo</span>
+                </button>
+                <button
+                  type="button"
+                  title="Toggle puffy 3D raised embossed sticker"
+                  aria-label="Toggle puffy embossed finish"
+                  onClick={() => onUpdateSticker(sticker.id, { puffy: !isPuffy })}
+                  className={`flex h-7 items-center rounded-full px-2 text-[10.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    isPuffy ? 'bg-white text-stone-950' : 'hover:bg-white/15'
+                  }`}
+                >
+                  Puffy
                 </button>
                 <button
                   type="button"

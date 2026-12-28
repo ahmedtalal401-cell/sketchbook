@@ -2,11 +2,15 @@ import { useRef } from 'react';
 import { Download, RotateCcw, Upload, X } from 'lucide-react';
 import type {
   BookSettings,
+  EmbossFont,
+  EmbossMode,
   FoilStyle,
   PaperTone,
   RibbonColor,
 } from '../types/sketchbook';
+import { COVER_LEATHER_TEXTURE } from '../data/seedSketchbook';
 import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
+import { getBorderFoilColor, getCoverFontClass, getCoverStampClass } from './ClosedBook';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -17,6 +21,18 @@ interface SettingsModalProps {
   onImportFile: (file: File) => void;
   onResetSample: () => void;
 }
+
+const FOIL_OPTIONS: ReadonlyArray<{ value: FoilStyle; label: string; swatch: string }> = [
+  { value: 'blind', label: 'Blind', swatch: '#2b2926' },
+  { value: 'silver', label: 'Silver', swatch: '#cecbc4' },
+  { value: 'gold', label: 'Gold', swatch: '#d2b476' },
+  { value: 'rose', label: 'Rose', swatch: '#cfa093' },
+  {
+    value: 'holo',
+    label: 'Holo',
+    swatch: 'linear-gradient(125deg, #f9a8d4, #fde68a, #6ee7b7, #93c5fd, #c4b5fd)',
+  },
+];
 
 export function SettingsModal({
   isOpen,
@@ -31,23 +47,29 @@ export function SettingsModal({
 
   if (!isOpen) return null;
 
+  const embossMode: EmbossMode = settings.embossMode || 'debossed';
+  const embossFont: EmbossFont = settings.embossFont || 'serif';
+  const stampClass = getCoverStampClass(settings.foilStyle, embossMode);
+  const fontClass = getCoverFontClass(embossFont);
+  const borderColor = getBorderFoilColor(settings.foilStyle);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/55 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Cover and paper settings"
+      aria-label="Cover embossing and paper settings"
       onClick={onClose}
     >
       <div
-        className="subtle-scroll max-h-[90vh] w-full max-w-[460px] overflow-y-auto rounded-2xl bg-[#f7f5f0] p-6 text-stone-900 shadow-2xl dark:bg-[#1b1a18] dark:text-stone-100"
+        className="subtle-scroll max-h-[92dvh] w-full max-w-[490px] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#f7f5f0] p-6 text-stone-900 shadow-2xl dark:bg-[#1b1a18] dark:text-stone-100"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="font-serif text-2xl font-medium tracking-tight">Cover & Paper</h2>
+            <h2 className="font-serif text-2xl font-medium tracking-tight">Emboss & Cover</h2>
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              Personalize your black leather binding and cotton rag stock.
+              Stamp any name, title, or note directly onto your black leather cover.
             </p>
           </div>
           <button
@@ -61,14 +83,71 @@ export function SettingsModal({
         </div>
 
         <div className="space-y-5">
-          {/* Embossed Cover Details */}
+          {/* Live Black Leather Embossing Preview */}
+          <div
+            className="relative mx-auto flex h-44 w-full max-w-[320px] flex-col items-center justify-between overflow-hidden rounded-lg px-6 py-5 text-center shadow-lg"
+            style={{
+              backgroundColor: '#131312',
+              backgroundImage: `url(${COVER_LEATHER_TEXTURE})`,
+              backgroundSize: '260px auto',
+              boxShadow:
+                '0 14px 28px -12px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.14)',
+            }}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.08] via-transparent to-black/50"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-3 rounded-[2px]"
+              style={{ border: `1px solid ${borderColor}` }}
+            />
+            <span className={`relative z-10 ${fontClass} text-[10px] tracking-[0.26em] uppercase ${stampClass}`}>
+              {settings.owner || 'Your Name'}
+            </span>
+            <div className="relative z-10 space-y-1">
+              <div className={`${fontClass} text-2xl font-medium tracking-[0.04em] leading-tight ${stampClass}`}>
+                {settings.title || 'Sketchbook'}
+              </div>
+              {settings.subtitle && (
+                <div className={`${fontClass} text-xs italic tracking-[0.08em] ${stampClass} opacity-90`}>
+                  {settings.subtitle}
+                </div>
+              )}
+              {settings.embossNote && (
+                <div className={`${fontClass} text-[10.5px] tracking-[0.1em] ${stampClass} opacity-85`}>
+                  {settings.embossNote}
+                </div>
+              )}
+            </div>
+            <span className={`relative z-10 font-mono text-[9px] tracking-[0.16em] ${stampClass} opacity-75`}>
+              A5 · {settings.year}
+            </span>
+          </div>
+
+          {/* Embossed Text Inputs */}
           <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
-                Cover title
+                Your name / imprint (top of cover)
               </label>
               <input
                 type="text"
+                placeholder="e.g. AHMAD TALAL"
+                value={settings.owner}
+                onChange={(e) => onUpdateSettings({ owner: e.target.value })}
+                className="w-full rounded-lg border border-stone-900/12 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-700 focus:outline-none dark:border-white/12 dark:bg-stone-900 dark:text-stone-100"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
+                Main cover title
+              </label>
+              <input
+                type="text"
+                placeholder="Sketchbook"
                 value={settings.title}
                 onChange={(e) => onUpdateSettings({ title: e.target.value })}
                 className="w-full rounded-lg border border-stone-900/12 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-700 focus:outline-none dark:border-white/12 dark:bg-stone-900 dark:text-stone-100"
@@ -82,6 +161,7 @@ export function SettingsModal({
                 </label>
                 <input
                   type="text"
+                  placeholder="Volume I"
                   value={settings.subtitle}
                   onChange={(e) => onUpdateSettings({ subtitle: e.target.value })}
                   className="w-full rounded-lg border border-stone-900/12 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-700 focus:outline-none dark:border-white/12 dark:bg-stone-900 dark:text-stone-100"
@@ -102,37 +182,92 @@ export function SettingsModal({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
-                Owner / imprint
+                Extra embossed line (optional)
               </label>
               <input
                 type="text"
-                value={settings.owner}
-                onChange={(e) => onUpdateSettings({ owner: e.target.value })}
+                placeholder="Initials, quote, or city…"
+                value={settings.embossNote || ''}
+                onChange={(e) => onUpdateSettings({ embossNote: e.target.value })}
                 className="w-full rounded-lg border border-stone-900/12 bg-white px-3 py-2 text-sm text-stone-900 focus:border-stone-700 focus:outline-none dark:border-white/12 dark:bg-stone-900 dark:text-stone-100"
               />
             </div>
           </div>
 
-          {/* Deboss / Foil finish */}
+          {/* Relief Mode (Debossed vs Raised Embossed) & Font */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-stone-600 dark:text-stone-400">
+                Relief depth
+              </span>
+              <div className="flex items-center gap-1 rounded-lg bg-stone-900/[0.06] p-1 dark:bg-white/[0.07]">
+                {(['debossed', 'embossed'] as EmbossMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onUpdateSettings({ embossMode: mode })}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                      embossMode === mode
+                        ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-200 dark:text-stone-950'
+                        : 'text-stone-600 hover:text-stone-900 dark:text-stone-400'
+                    }`}
+                  >
+                    {mode === 'debossed' ? 'Pressed In' : 'Raised'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-stone-600 dark:text-stone-400">
+                Lettering font
+              </span>
+              <div className="flex items-center gap-1 rounded-lg bg-stone-900/[0.06] p-1 dark:bg-white/[0.07]">
+                {(['serif', 'mono', 'sans'] as EmbossFont[]).map((font) => (
+                  <button
+                    key={font}
+                    type="button"
+                    onClick={() => onUpdateSettings({ embossFont: font })}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                      embossFont === font
+                        ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-200 dark:text-stone-950'
+                        : 'text-stone-600 hover:text-stone-900 dark:text-stone-400'
+                    }`}
+                  >
+                    {font}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Foil finish */}
           <div className="space-y-2">
             <span className="block text-xs font-medium text-stone-600 dark:text-stone-400">
-              Cover stamping
+              Stamping foil
             </span>
-            <div className="flex items-center gap-1 rounded-lg bg-stone-900/[0.06] p-1 dark:bg-white/[0.07]">
-              {(['blind', 'silver', 'gold'] as FoilStyle[]).map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => onUpdateSettings({ foilStyle: style })}
-                  className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer ${
-                    settings.foilStyle === style
-                      ? 'bg-white text-stone-900 shadow-sm dark:bg-stone-200 dark:text-stone-950'
-                      : 'text-stone-600 hover:text-stone-900 dark:text-stone-400'
-                  }`}
-                >
-                  {style === 'blind' ? 'Blind Deboss' : `${style} Foil`}
-                </button>
-              ))}
+            <div className="grid grid-cols-5 gap-1.5">
+              {FOIL_OPTIONS.map((opt) => {
+                const selected = settings.foilStyle === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onUpdateSettings({ foilStyle: opt.value })}
+                    className={`flex flex-col items-center gap-1.5 rounded-lg border py-2 text-[11px] transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-stone-900 bg-white font-medium text-stone-900 dark:border-stone-100 dark:bg-stone-800 dark:text-stone-100'
+                        : 'border-stone-900/10 text-stone-600 hover:border-stone-900/30 dark:border-white/10 dark:text-stone-400'
+                    }`}
+                  >
+                    <span
+                      className="h-4 w-4 rounded-full border border-black/15 shadow-inner"
+                      style={{ background: opt.swatch }}
+                    />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -236,7 +371,7 @@ export function SettingsModal({
                 className="ml-auto flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs text-stone-500 transition-colors hover:bg-stone-900/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-100 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
-                <span>Reset Demo</span>
+                <span>Reset Blank</span>
               </button>
             </div>
           </div>

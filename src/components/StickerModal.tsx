@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Scissors, Undo2, Upload, X } from 'lucide-react';
+import { Camera, Scissors, Sparkles, Undo2, Upload, X } from 'lucide-react';
 import type { StickerFinish } from '../types/sketchbook';
 import { readAndProcessStickerImage } from '../utils/storage';
+import { getStickerFilter } from './StickerLayer';
 
 export type StickerTarget =
   | { kind: 'cover'; label: string }
@@ -17,6 +18,8 @@ interface StickerModalProps {
     target: StickerTarget;
     imageUrl: string;
     finish: StickerFinish;
+    holographic: boolean;
+    puffy: boolean;
     saveToTray: boolean;
   }) => void;
   onRemoveSavedSticker?: (imageUrl: string) => void;
@@ -108,6 +111,8 @@ export function StickerModal({
   const [isAiRunning, setIsAiRunning] = useState<boolean>(false);
   const [removeWhiteBg, setRemoveWhiteBg] = useState<boolean>(false);
   const [finish, setFinish] = useState<StickerFinish>('diecut');
+  const [holographic, setHolographic] = useState<boolean>(false);
+  const [puffy, setPuffy] = useState<boolean>(false);
   const [saveToTray, setSaveToTray] = useState<boolean>(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -124,6 +129,8 @@ export function StickerModal({
     setIsAiRunning(false);
     setRemoveWhiteBg(false);
     setFinish('diecut');
+    setHolographic(false);
+    setPuffy(false);
     setErrorMsg(null);
     setIsDragging(false);
   }, [isOpen, defaultTargetKey]);
@@ -237,6 +244,8 @@ export function StickerModal({
       target: activeTarget,
       imageUrl: previewUrl,
       finish,
+      holographic,
+      puffy,
       saveToTray: saveToTray && Boolean(selectedFile || aiApplied),
     });
     onClose();
@@ -335,7 +344,13 @@ export function StickerModal({
           >
             {previewUrl ? (
               <div className="flex flex-col items-center gap-3">
-                <div className="flex h-36 w-36 items-center justify-center">
+                <div
+                  className="relative flex h-36 w-36 items-center justify-center"
+                  style={{
+                    filter: getStickerFilter(finish, holographic, puffy),
+                    transform: puffy ? 'scale(1.04)' : undefined,
+                  }}
+                >
                   <img
                     src={previewUrl}
                     alt="Sticker preview"
@@ -343,15 +358,40 @@ export function StickerModal({
                       isAiRunning ? 'opacity-45' : 'opacity-100'
                     }`}
                     style={{
-                      mixBlendMode: finish === 'blend' ? 'multiply' : 'normal',
-                      filter:
-                        finish === 'diecut'
-                          ? 'drop-shadow(1.5px 0 0 rgba(255,255,255,0.96)) drop-shadow(-1.5px 0 0 rgba(255,255,255,0.96)) drop-shadow(0 1.5px 0 rgba(255,255,255,0.96)) drop-shadow(0 -1.5px 0 rgba(255,255,255,0.96)) drop-shadow(0 6px 10px rgba(0,0,0,0.3))'
-                          : finish === 'raw'
-                          ? 'drop-shadow(0 6px 10px rgba(0,0,0,0.28))'
-                          : 'contrast(1.06) brightness(1.04)',
+                      mixBlendMode:
+                        finish === 'blend' && !holographic && !puffy ? 'multiply' : 'normal',
                     }}
                   />
+                  {holographic && !isAiRunning && (
+                    <div
+                      aria-hidden="true"
+                      className="sticker-holo-overlay pointer-events-none absolute inset-0"
+                      style={{
+                        WebkitMaskImage: `url("${previewUrl}")`,
+                        maskImage: `url("${previewUrl}")`,
+                      }}
+                    />
+                  )}
+                  {puffy && !isAiRunning && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="sticker-puffy-overlay pointer-events-none absolute inset-0"
+                        style={{
+                          WebkitMaskImage: `url("${previewUrl}")`,
+                          maskImage: `url("${previewUrl}")`,
+                        }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="sticker-puffy-gloss pointer-events-none absolute inset-0"
+                        style={{
+                          WebkitMaskImage: `url("${previewUrl}")`,
+                          maskImage: `url("${previewUrl}")`,
+                        }}
+                      />
+                    </>
+                  )}
                 </div>
                 <span
                   className={`text-[11px] font-medium ${
@@ -472,8 +512,37 @@ export function StickerModal({
                 </button>
               ))}
             </div>
+            {/* Mix-and-match Holographic Foil & Puffy 3D Embossed toggles */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setHolographic((v) => !v)}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+                  holographic
+                    ? 'border-transparent bg-gradient-to-r from-pink-200 via-emerald-200 to-sky-200 text-stone-950 shadow-sm'
+                    : 'border-stone-900/12 bg-white text-stone-700 hover:border-stone-900/35 dark:border-white/12 dark:bg-stone-900 dark:text-stone-200'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <span>Holographic Foil</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPuffy((v) => !v)}
+                className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+                  puffy
+                    ? 'border-stone-900 bg-stone-900 text-stone-50 shadow-md dark:border-stone-100 dark:bg-stone-100 dark:text-stone-950'
+                    : 'border-stone-900/12 bg-white text-stone-700 hover:border-stone-900/35 dark:border-white/12 dark:bg-stone-900 dark:text-stone-200'
+                }`}
+              >
+                <span>Puffy 3D Embossed</span>
+              </button>
+            </div>
+
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
               {FINISH_OPTIONS.find((o) => o.value === finish)?.hint}
+              {holographic ? ' · Prismatic rainbow foil sheen' : ''}
+              {puffy ? ' · Raised glossy cushion relief' : ''}
             </p>
 
             {selectedFile && !aiApplied && (

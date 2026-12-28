@@ -1,28 +1,32 @@
-import { BookOpen, Grid2X2, Moon, Plus, SlidersHorizontal, Sticker, Sun } from 'lucide-react';
+import { BookOpen, Grid2X2, Moon, Plus, SlidersHorizontal, Sticker, Sun, Volume2, VolumeX } from 'lucide-react';
 import type { StudioTheme } from '../types/sketchbook';
 
 interface TopBarProps {
   title: string;
   isOpen: boolean;
   studioTheme: StudioTheme;
+  soundMuted: boolean;
   onToggleOpen: () => void;
   onOpenIndex: () => void;
   onOpenStickers: () => void;
   onAddPage: () => void;
   onOpenSettings: () => void;
   onToggleTheme: () => void;
+  onToggleSound: () => void;
 }
 
 export function TopBar({
   title,
   isOpen,
   studioTheme,
+  soundMuted,
   onToggleOpen,
   onOpenIndex,
   onOpenStickers,
   onAddPage,
   onOpenSettings,
   onToggleTheme,
+  onToggleSound,
 }: TopBarProps) {
   return (
     <header className="safe-px safe-pt relative z-30 flex h-14 md:h-16 shrink-0 items-center justify-between gap-4 md:gap-8">
@@ -76,6 +80,20 @@ export function TopBar({
         </button>
         <button
           type="button"
+          onClick={onToggleSound}
+          aria-label={soundMuted ? 'Unmute page sounds' : 'Mute page sounds'}
+          title={soundMuted ? 'Enable subtle page sounds' : 'Mute subtle page sounds'}
+          className="flex items-center gap-1.5 transition-colors hover:text-stone-900 dark:hover:text-stone-100 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500/40 rounded px-1 py-0.5"
+        >
+          {soundMuted ? (
+            <VolumeX className="h-3.5 w-3.5" strokeWidth={1.75} />
+          ) : (
+            <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+          )}
+          <span className="hidden lg:inline">{soundMuted ? 'Muted' : 'Sound'}</span>
+        </button>
+        <button
+          type="button"
           onClick={onToggleTheme}
           aria-label={studioTheme === 'dark' ? 'Switch to light studio desk' : 'Switch to dark studio desk'}
           className="flex items-center gap-1.5 transition-colors hover:text-stone-900 dark:hover:text-stone-100 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500/40 rounded px-1 py-0.5"
@@ -109,6 +127,18 @@ export function TopBar({
           className="sm:hidden flex h-9 w-9 items-center justify-center rounded-full text-stone-700 hover:bg-stone-900/5 dark:text-stone-300 dark:hover:bg-white/10 cursor-pointer"
         >
           <Sticker className="h-4 w-4" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleSound}
+          aria-label={soundMuted ? 'Unmute page sounds' : 'Mute page sounds'}
+          className="sm:hidden flex h-9 w-9 items-center justify-center rounded-full text-stone-700 hover:bg-stone-900/5 dark:text-stone-300 dark:hover:bg-white/10 cursor-pointer"
+        >
+          {soundMuted ? (
+            <VolumeX className="h-4 w-4" strokeWidth={1.75} />
+          ) : (
+            <Volume2 className="h-4 w-4" strokeWidth={1.75} />
+          )}
         </button>
         <button
           type="button"

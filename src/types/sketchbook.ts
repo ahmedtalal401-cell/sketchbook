@@ -1,5 +1,7 @@
 export type PaperTone = 'cream' | 'white' | 'linen';
-export type FoilStyle = 'blind' | 'silver' | 'gold';
+export type FoilStyle = 'blind' | 'silver' | 'gold' | 'rose' | 'holo';
+export type EmbossMode = 'debossed' | 'embossed';
+export type EmbossFont = 'serif' | 'mono' | 'sans';
 export type RibbonColor = 'oxblood' | 'forest' | 'navy' | 'charcoal';
 export type StudioTheme = 'light' | 'dark';
 export type PageGuide = 'blank' | 'dots' | 'ruled';
@@ -14,6 +16,8 @@ export interface StickerItem {
   scale: number; // relative width fraction (0.12..0.75)
   rotation: number; // degrees (-180..180)
   finish: StickerFinish;
+  holographic?: boolean;
+  puffy?: boolean;
   zIndex: number;
 }
 
@@ -59,6 +63,9 @@ export interface BookSettings {
   owner: string;
   year: string;
   foilStyle: FoilStyle;
+  embossMode?: EmbossMode;
+  embossFont?: EmbossFont;
+  embossNote?: string;
   ribbonColor: RibbonColor;
   paperTone: PaperTone;
   studioTheme: StudioTheme;

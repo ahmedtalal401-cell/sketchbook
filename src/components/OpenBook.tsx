@@ -3,6 +3,8 @@ import { Bookmark, ChevronLeft, ChevronRight, Plus, ZoomIn, ZoomOut } from 'luci
 import type { BookSettings, BookSpread, SketchPage, StickerItem } from '../types/sketchbook';
 import { COVER_LEATHER_TEXTURE } from '../data/seedSketchbook';
 import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
+import { playPageFlipSound, playPageSettleSound } from '../utils/paperSound';
+import { FlexibleLeaf, type FlexibleLeafHandle } from './FlexibleLeaf';
 import { PageContent } from './PageContent';
 
 interface OpenBookProps {
@@ -33,15 +35,24 @@ interface FlipState {
   toIndex: number;
   isDragging: boolean;
   progress: number; // 0..1
+  grabY: number; // 0..1 vertical corner bias
   durationMs: number;
   completing: boolean;
 }
 
-const SWIFT_FLIP_MS = 360;
-const SNAP_BACK_MS = 220;
+const CURL_FLIP_MS = 560;
+const SNAP_BACK_MS = 280;
 const DRAG_THRESHOLD_PX = 7;
 const COMPLETE_PROGRESS = 0.2;
-const FLICK_VELOCITY_PX_MS = 0.3;
+const FLICK_VELOCITY_PX_MS = 0.28;
+
+/** Silky organic paper easing: crisp peel, buoyant mid-arc float, cushiony soft landing */
+function easePaperTurn(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c < 0.5
+    ? 2.2 * c * c * (1.2 - 0.4 * c)
+    : 1 - Math.pow(1 - c, 2.75);
+}
 
 export function OpenBook({
   settings,
@@ -116,11 +127,16 @@ export function OpenBook({
 
   const [flip, setFlip] = useState<FlipState | null>(null);
   const flipTimerRef = useRef<number | null>(null);
+  const animRafRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
-  const leafRef = useRef<HTMLDivElement | null>(null);
+  const leafRef = useRef<FlexibleLeafHandle | null>(null);
   const underShadowRef = useRef<HTMLDivElement | null>(null);
-  const leafSheenRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const activeFlipParamsRef = useRef<{
+    direction: 'next' | 'prev';
+    progress: number;
+    grabY: number;
+  }>({ direction: 'next', progress: 0, grabY: 0.72 });
 
   const dragRef = useRef<{
     pointerId: number;
@@ -129,6 +145,7 @@ export function OpenBook({
     startTime: number;
     lastX: number;
     lastTime: number;
+    grabY: number;
     lockedDirection: 'next' | 'prev' | null;
     progress: number;
     width: number;
@@ -174,6 +191,7 @@ export function OpenBook({
     return () => {
       if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
     };
   }, []);
 
@@ -195,37 +213,73 @@ export function OpenBook({
     [currentSpreadIndex, showSinglePage, onChangeSpread, spreads]
   );
 
-  // Apply GPU-composited transform directly to active leaf DOM refs during drag (zero React churn!)
+  // Drive articulated multi-strip paper curl & sweeping underneath shadow at 60fps
   const applyLeafTransform = useCallback(
-    (direction: 'next' | 'prev', progress: number) => {
+    (direction: 'next' | 'prev', progress: number, grabY = 0.72) => {
       const p = Math.max(0, Math.min(1, progress));
-      const leaf = leafRef.current;
-      if (leaf) {
-        const angle = showSinglePage
-          ? direction === 'next'
-            ? -p * 180
-            : -(1 - p) * 180
-          : direction === 'next'
-          ? -p * 180
-          : p * 180;
-        const lift = Math.sin(p * Math.PI) * 16;
-        leaf.style.transform = `translate3d(0, 0, ${lift.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
-      }
+      activeFlipParamsRef.current = { direction, progress: p, grabY };
+
+      // For mobile single-page 'prev', the leaf is hinged on the left and rolls from 1 -> 0
+      const curlP = showSinglePage && direction === 'prev' ? 1 - p : p;
+      leafRef.current?.applyCurl(curlP, grabY);
+
       const underShadow = underShadowRef.current;
       if (underShadow) {
-        underShadow.style.opacity = (Math.sin(p * Math.PI) * 0.34).toFixed(3);
-      }
-      const sheen = leafSheenRef.current;
-      if (sheen) {
-        sheen.style.opacity = (Math.sin(p * Math.PI) * 0.5).toFixed(3);
+        const bell = Math.sin(p * Math.PI);
+        const sweepPct = direction === 'next' ? 100 - p * 100 : p * 100;
+        underShadow.style.opacity = (bell * 0.56).toFixed(3);
+        underShadow.style.background =
+          direction === 'next'
+            ? `linear-gradient(90deg, rgba(20,16,12,0.52) 0%, rgba(20,16,12,0.22) ${Math.max(8, sweepPct * 0.55).toFixed(1)}%, transparent ${Math.min(100, sweepPct + 22).toFixed(1)}%)`
+            : `linear-gradient(270deg, rgba(20,16,12,0.52) 0%, rgba(20,16,12,0.22) ${Math.max(8, (100 - sweepPct) * 0.55).toFixed(1)}%, transparent ${Math.min(100, 100 - sweepPct + 22).toFixed(1)}%)`;
       }
     },
     [showSinglePage]
   );
 
-  // Swift programmed flip (buttons, edge taps, keyboard arrows)
+  // Run silky rAF curl animation curve from startP -> targetP
+  const runCurlAnimation = useCallback(
+    (
+      direction: 'next' | 'prev',
+      startP: number,
+      targetP: number,
+      durationMs: number,
+      grabY: number,
+      onDone: () => void
+    ) => {
+      if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
+      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+
+      const startTime = performance.now();
+      const step = (now: number) => {
+        const elapsed = now - startTime;
+        const rawT = Math.min(1, elapsed / Math.max(80, durationMs));
+        const eased = easePaperTurn(rawT);
+        const curP = startP + (targetP - startP) * eased;
+        applyLeafTransform(direction, curP, grabY);
+
+        if (rawT < 1) {
+          animRafRef.current = requestAnimationFrame(step);
+        } else {
+          animRafRef.current = null;
+          onDone();
+        }
+      };
+
+      // Kick off immediately so the very first rendered frame reflects the bend
+      animRafRef.current = requestAnimationFrame(step);
+    },
+    [applyLeafTransform]
+  );
+
+  // Programmed supple curl flip (buttons, edge taps, keyboard arrows, drag release)
   const triggerFlip = useCallback(
-    (direction: 'next' | 'prev', fromDragProgress?: number, velocityDuration?: number) => {
+    (
+      direction: 'next' | 'prev',
+      fromDragProgress?: number,
+      velocityDuration?: number,
+      grabY = 0.72
+    ) => {
       if (flip && !flip.isDragging) return;
       const toIndex = direction === 'next' ? activeIndex + 1 : activeIndex - 1;
 
@@ -243,9 +297,10 @@ export function OpenBook({
       onSelectSticker(null);
       const startP = fromDragProgress ?? 0;
       const durationMs =
-        velocityDuration ?? Math.max(180, Math.round(SWIFT_FLIP_MS * (1 - startP * 0.65)));
+        velocityDuration ?? Math.max(260, Math.round(CURL_FLIP_MS * (1 - startP * 0.52)));
 
-      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+      // Subtle cotton-rag paper flip sound (softer if finishing an already half-dragged page)
+      playPageFlipSound(startP > 0.35 ? 0.72 : 1);
 
       setFlip({
         direction,
@@ -253,29 +308,23 @@ export function OpenBook({
         toIndex,
         isDragging: false,
         progress: startP,
+        grabY,
         durationMs,
         completing: true,
       });
 
-      // Kick off smooth compositor transition to 100%
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = requestAnimationFrame(() => {
-          applyLeafTransform(direction, 1);
-        });
-      });
-
-      flipTimerRef.current = window.setTimeout(() => {
+      runCurlAnimation(direction, startP, 1, durationMs, grabY, () => {
         commitIndex(toIndex);
         setFlip(null);
-      }, durationMs);
+      });
     },
-    [activeIndex, applyLeafTransform, commitIndex, flip, onCloseBook, totalItems]
+    [activeIndex, commitIndex, flip, onCloseBook, onSelectSticker, runCurlAnimation, totalItems]
   );
 
   const settleBack = useCallback(
-    (direction: 'next' | 'prev', startP: number) => {
-      if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
-      const durationMs = Math.max(120, Math.round(SNAP_BACK_MS * Math.max(0.4, startP)));
+    (direction: 'next' | 'prev', startP: number, grabY = 0.72) => {
+      const durationMs = Math.max(160, Math.round(SNAP_BACK_MS * Math.max(0.45, startP)));
+      playPageSettleSound();
 
       setFlip((prev) =>
         prev
@@ -283,34 +332,29 @@ export function OpenBook({
               ...prev,
               isDragging: false,
               completing: false,
+              grabY,
               durationMs,
             }
           : null
       );
 
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = requestAnimationFrame(() => {
-          applyLeafTransform(direction, 0);
-        });
-      });
-
-      flipTimerRef.current = window.setTimeout(() => {
+      runCurlAnimation(direction, startP, 0, durationMs, grabY, () => {
         setFlip(null);
-      }, durationMs);
+      });
     },
-    [applyLeafTransform]
+    [runCurlAnimation]
   );
 
   // Unified Pointer Drag Handlers — works for Phone Thumb, Tablet Finger, AND Laptop Mouse!
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (flip && !flip.isDragging) return;
-      // Only primary mouse button (or touch/pen)
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       const stage = stageRef.current;
       if (!stage) return;
       const rect = stage.getBoundingClientRect();
+      const grabY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
       dragRef.current = {
         pointerId: e.pointerId,
@@ -319,6 +363,7 @@ export function OpenBook({
         startTime: performance.now(),
         lastX: e.clientX,
         lastTime: performance.now(),
+        grabY,
         lockedDirection: null,
         progress: 0,
         width: rect.width,
@@ -364,6 +409,7 @@ export function OpenBook({
           toIndex,
           isDragging: true,
           progress: 0,
+          grabY: d.grabY,
           durationMs: 0,
           completing: false,
         });
@@ -382,7 +428,7 @@ export function OpenBook({
 
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(() => {
-        applyLeafTransform(d.lockedDirection!, progress);
+        applyLeafTransform(d.lockedDirection!, progress, d.grabY);
       });
     },
     [activeIndex, applyLeafTransform, showSinglePage, totalItems]
@@ -413,12 +459,12 @@ export function OpenBook({
         const remaining = 1 - d.progress;
         const speedBoost = Math.min(1, Math.abs(vx) / 0.85);
         const fastDuration = Math.max(
-          165,
-          Math.round(SWIFT_FLIP_MS * remaining * (1 - speedBoost * 0.38))
+          220,
+          Math.round(CURL_FLIP_MS * remaining * (1 - speedBoost * 0.35))
         );
-        triggerFlip(d.lockedDirection, d.progress, fastDuration);
+        triggerFlip(d.lockedDirection, d.progress, fastDuration, d.grabY);
       } else {
-        settleBack(d.lockedDirection, d.progress);
+        settleBack(d.lockedDirection, d.progress, d.grabY);
       }
     },
     [settleBack, triggerFlip]
@@ -488,8 +534,6 @@ export function OpenBook({
       ? flip.toIndex + 1
       : flip.fromIndex + 1
     : activeIndex + 1;
-
-  const isAnimatingTransition = Boolean(flip && !flip.isDragging);
 
   return (
     <div className="relative flex w-full flex-col items-center justify-center px-3 md:px-6 lg:px-10">
@@ -581,66 +625,51 @@ export function OpenBook({
                     onDeletePageSticker={onDeletePageSticker}
                   />
 
-                  {/* Dynamic shadow cast by curling sheet */}
+                  {/* Dynamic sweeping shadow cast by curving paper sheet */}
                   {flip && (
                     <div
                       ref={underShadowRef}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 z-30 bg-black"
-                      style={{
-                        opacity: 0,
-                        transition: isAnimatingTransition
-                          ? `opacity ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                          : 'none',
-                      }}
+                      className="pointer-events-none absolute inset-0 z-30"
+                      style={{ opacity: 0 }}
                     />
                   )}
                 </div>
 
-                {/* Turning Mobile Single Leaf hinged at the left spine */}
+                {/* Articulated 10-Strip Flexible Curling Mobile Leaf */}
                 {flip && (
-                  <div
-                    ref={leafRef}
-                    className="leaf-active gpu-layer pointer-events-none absolute inset-0 z-40 origin-left"
-                    style={{
-                      transform:
-                        flip.direction === 'next'
-                          ? `translate3d(0,0,0) rotateY(${-flip.progress * 180}deg)`
-                          : `translate3d(0,0,0) rotateY(${-(1 - flip.progress) * 180}deg)`,
-                      transition: isAnimatingTransition
-                        ? `transform ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                        : 'none',
-                    }}
-                  >
-                    <div className="backface-hidden absolute inset-0 overflow-hidden rounded-[2px] shadow-2xl">
-                      <PageContent
-                        page={flip.direction === 'next' ? mobileFromPage : mobileToPage}
-                        pageNumber={
-                          flip.direction === 'next' ? flip.fromIndex + 1 : flip.toIndex + 1
-                        }
-                        side="right"
-                        paperTone={settings.paperTone}
-                        bookTitle={settings.title}
-                        bookOwner={settings.owner}
-                        bookYear={settings.year}
-                        isSingleMobileView
-                        interactive={false}
-                      />
-                      <div
-                        ref={leafSheenRef}
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/22 via-transparent to-white/18"
-                        style={{ opacity: 0 }}
-                      />
-                    </div>
-                    {/* Solid reverse cream sheet side so leaf stays tactile through full 180deg arc */}
-                    <div
-                      className="backface-hidden absolute inset-0 overflow-hidden rounded-[2px] shadow-xl"
-                      style={{
-                        backgroundColor: paperBaseBg,
-                        transform: 'rotateY(180deg)',
-                        backgroundImage:
-                          'linear-gradient(90deg, rgba(0,0,0,0.06) 0%, rgba(255,255,255,0.08) 25%, rgba(0,0,0,0.04) 100%)',
-                      }}
+                  <div className="preserve-3d pointer-events-none absolute inset-0 z-40">
+                    <FlexibleLeaf
+                      ref={leafRef}
+                      hinge="left"
+                      paperBg={paperBaseBg}
+                      initialProgress={flip.direction === 'next' ? flip.progress : 1 - flip.progress}
+                      initialGrabY={flip.grabY}
+                      frontNode={
+                        <PageContent
+                          page={flip.direction === 'next' ? mobileFromPage : mobileToPage}
+                          pageNumber={
+                            flip.direction === 'next' ? flip.fromIndex + 1 : flip.toIndex + 1
+                          }
+                          side="right"
+                          paperTone={settings.paperTone}
+                          bookTitle={settings.title}
+                          bookOwner={settings.owner}
+                          bookYear={settings.year}
+                          isSingleMobileView
+                          interactive={false}
+                        />
+                      }
+                      backNode={
+                        <div
+                          className="h-full w-full"
+                          style={{
+                            backgroundColor: paperBaseBg,
+                            backgroundImage:
+                              'linear-gradient(90deg, rgba(0,0,0,0.06) 0%, rgba(255,255,255,0.08) 28%, rgba(0,0,0,0.04) 100%)',
+                          }}
+                        />
+                      }
                     />
                   </div>
                 )}
@@ -728,13 +757,8 @@ export function OpenBook({
                     <div
                       ref={underShadowRef}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 z-30 bg-black"
-                      style={{
-                        opacity: 0,
-                        transition: isAnimatingTransition
-                          ? `opacity ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                          : 'none',
-                      }}
+                      className="pointer-events-none absolute inset-0 z-30"
+                      style={{ opacity: 0 }}
                     />
                   )}
                 </div>
@@ -766,115 +790,87 @@ export function OpenBook({
                     <div
                       ref={underShadowRef}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 z-30 bg-black"
-                      style={{
-                        opacity: 0,
-                        transition: isAnimatingTransition
-                          ? `opacity ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                          : 'none',
-                      }}
+                      className="pointer-events-none absolute inset-0 z-30"
+                      style={{ opacity: 0 }}
                     />
                   )}
                 </div>
 
-                {/* Swift Interactive 3D Turning Leaf */}
+                {/* Articulated 10-Strip Flexible Curling Paper Sheet (Next) */}
                 {flip && flip.direction === 'next' && (
-                  <div
-                    ref={leafRef}
-                    className="leaf-active gpu-layer pointer-events-none absolute inset-y-0 left-1/2 z-40 w-1/2 origin-left"
-                    style={{
-                      transform: `translate3d(0,0,0) rotateY(${-flip.progress * 180}deg)`,
-                      transition: isAnimatingTransition
-                        ? `transform ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                        : 'none',
-                    }}
-                  >
-                    {/* Front side of turning sheet */}
-                    <div className="backface-hidden absolute inset-0 overflow-hidden rounded-r-[2px] shadow-2xl">
-                      <PageContent
-                        page={fromSpread.rightPage}
-                        pageNumber={fromSpread.rightPageNumber}
-                        side="right"
-                        paperTone={settings.paperTone}
-                        bookTitle={settings.title}
-                        bookOwner={settings.owner}
-                        bookYear={settings.year}
-                        isBackEndpaper={fromSpread.isBackEndpaper}
-                        interactive={false}
-                      />
-                      <div
-                        ref={leafSheenRef}
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/18 via-white/10 to-black/26"
-                        style={{ opacity: 0 }}
-                      />
-                    </div>
-
-                    {/* Back side of turning sheet */}
-                    <div
-                      className="backface-hidden absolute inset-0 overflow-hidden rounded-l-[2px] shadow-2xl"
-                      style={{ transform: 'rotateY(180deg)' }}
-                    >
-                      <PageContent
-                        page={toSpread.leftPage}
-                        pageNumber={toSpread.leftPageNumber}
-                        side="left"
-                        paperTone={settings.paperTone}
-                        bookTitle={settings.title}
-                        bookOwner={settings.owner}
-                        bookYear={settings.year}
-                        isFrontEndpaper={toSpread.isFrontEndpaper}
-                        interactive={false}
-                      />
-                    </div>
+                  <div className="preserve-3d pointer-events-none absolute inset-y-0 left-1/2 z-40 w-1/2">
+                    <FlexibleLeaf
+                      ref={leafRef}
+                      hinge="left"
+                      paperBg={paperBaseBg}
+                      initialProgress={flip.progress}
+                      initialGrabY={flip.grabY}
+                      frontNode={
+                        <PageContent
+                          page={fromSpread.rightPage}
+                          pageNumber={fromSpread.rightPageNumber}
+                          side="right"
+                          paperTone={settings.paperTone}
+                          bookTitle={settings.title}
+                          bookOwner={settings.owner}
+                          bookYear={settings.year}
+                          isBackEndpaper={fromSpread.isBackEndpaper}
+                          interactive={false}
+                        />
+                      }
+                      backNode={
+                        <PageContent
+                          page={toSpread.leftPage}
+                          pageNumber={toSpread.leftPageNumber}
+                          side="left"
+                          paperTone={settings.paperTone}
+                          bookTitle={settings.title}
+                          bookOwner={settings.owner}
+                          bookYear={settings.year}
+                          isFrontEndpaper={toSpread.isFrontEndpaper}
+                          interactive={false}
+                        />
+                      }
+                    />
                   </div>
                 )}
 
+                {/* Articulated 10-Strip Flexible Curling Paper Sheet (Prev) */}
                 {flip && flip.direction === 'prev' && (
-                  <div
-                    ref={leafRef}
-                    className="leaf-active gpu-layer pointer-events-none absolute inset-y-0 left-0 z-40 w-1/2 origin-right"
-                    style={{
-                      transform: `translate3d(0,0,0) rotateY(${flip.progress * 180}deg)`,
-                      transition: isAnimatingTransition
-                        ? `transform ${flip.durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-                        : 'none',
-                    }}
-                  >
-                    <div className="backface-hidden absolute inset-0 overflow-hidden rounded-l-[2px] shadow-2xl">
-                      <PageContent
-                        page={fromSpread.leftPage}
-                        pageNumber={fromSpread.leftPageNumber}
-                        side="left"
-                        paperTone={settings.paperTone}
-                        bookTitle={settings.title}
-                        bookOwner={settings.owner}
-                        bookYear={settings.year}
-                        isFrontEndpaper={fromSpread.isFrontEndpaper}
-                        interactive={false}
-                      />
-                      <div
-                        ref={leafSheenRef}
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-l from-black/18 via-white/10 to-black/26"
-                        style={{ opacity: 0 }}
-                      />
-                    </div>
-
-                    <div
-                      className="backface-hidden absolute inset-0 overflow-hidden rounded-r-[2px] shadow-2xl"
-                      style={{ transform: 'rotateY(180deg)' }}
-                    >
-                      <PageContent
-                        page={toSpread.rightPage}
-                        pageNumber={toSpread.rightPageNumber}
-                        side="right"
-                        paperTone={settings.paperTone}
-                        bookTitle={settings.title}
-                        bookOwner={settings.owner}
-                        bookYear={settings.year}
-                        isBackEndpaper={toSpread.isBackEndpaper}
-                        interactive={false}
-                      />
-                    </div>
+                  <div className="preserve-3d pointer-events-none absolute inset-y-0 left-0 z-40 w-1/2">
+                    <FlexibleLeaf
+                      ref={leafRef}
+                      hinge="right"
+                      paperBg={paperBaseBg}
+                      initialProgress={flip.progress}
+                      initialGrabY={flip.grabY}
+                      frontNode={
+                        <PageContent
+                          page={fromSpread.leftPage}
+                          pageNumber={fromSpread.leftPageNumber}
+                          side="left"
+                          paperTone={settings.paperTone}
+                          bookTitle={settings.title}
+                          bookOwner={settings.owner}
+                          bookYear={settings.year}
+                          isFrontEndpaper={fromSpread.isFrontEndpaper}
+                          interactive={false}
+                        />
+                      }
+                      backNode={
+                        <PageContent
+                          page={toSpread.rightPage}
+                          pageNumber={toSpread.rightPageNumber}
+                          side="right"
+                          paperTone={settings.paperTone}
+                          bookTitle={settings.title}
+                          bookOwner={settings.owner}
+                          bookYear={settings.year}
+                          isBackEndpaper={toSpread.isBackEndpaper}
+                          interactive={false}
+                        />
+                      }
+                    />
                   </div>
                 )}
 
