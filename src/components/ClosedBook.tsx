@@ -9,6 +9,7 @@ interface ClosedBookProps {
   settings: BookSettings;
   pageCount: number;
   isOpening: boolean;
+  isFadingOut?: boolean;
   selectedStickerId: string | null;
   onSelectSticker: (id: string | null) => void;
   onUpdateCoverSticker: (id: string, patch: Partial<StickerItem>) => void;
@@ -43,6 +44,7 @@ export function ClosedBook({
   settings,
   pageCount,
   isOpening,
+  isFadingOut = false,
   selectedStickerId,
   onSelectSticker,
   onUpdateCoverSticker,
@@ -58,6 +60,9 @@ export function ClosedBook({
   const [isDragging, setIsDragging] = useState(false);
   const [light, setLight] = useState({ x: 32, y: 26 });
   const [coverSwung, setCoverSwung] = useState(false);
+  const [openScale, setOpenScale] = useState(1);
+  const [openShiftY, setOpenShiftY] = useState(0);
+  const stageElRef = useRef<HTMLDivElement | null>(null);
 
   const dragRef = useRef<{
     pointerId: number;
@@ -68,13 +73,28 @@ export function ClosedBook({
     moved: boolean;
   } | null>(null);
 
-  // Kick off the real 3D hinged front-cover swing whenever parent sets isOpening=true
+  // Compute exact open-spread geometry so the 3D book lands pixel-aligned onto OpenBook!
   useEffect(() => {
     if (!isOpening) {
       setCoverSwung(false);
+      setOpenScale(1);
+      setOpenShiftY(0);
       return;
     }
-    setOrbit({ rx: 4, ry: 0 });
+    const stageEl = stageElRef.current;
+    if (stageEl) {
+      const closedW = Math.max(1, stageEl.offsetWidth);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      // Match OpenBook's exact double-page spread formula: min(1080, 94vw, 71dvh * 1.414)
+      const openSpreadW = Math.min(1080, vw * 0.94, vh * 0.71 * 1.414);
+      const targetSinglePageW = openSpreadW / 2;
+      setOpenScale(Number((targetSinglePageW / closedW).toFixed(4)));
+      // OpenBook sits slightly higher above its bottom nav bar (roughly -32px offset from ClosedBook)
+      const controlsOffset = vw < 768 ? -18 : -24;
+      setOpenShiftY(controlsOffset);
+    }
+    setOrbit({ rx: 0, ry: 0 });
     const frame = requestAnimationFrame(() => {
       requestAnimationFrame(() => setCoverSwung(true));
     });
@@ -166,21 +186,48 @@ export function ClosedBook({
   const coverFont = getCoverFontClass(settings.embossFont);
   const borderColor = getBorderFoilColor(settings.foilStyle);
 
+  // Live optical holographic coordinates driven directly by BOTH 3D book spin AND mouse/finger position!
+  const normRy = ((orbit.ry % 360) + 540) % 360 - 180; // -180..180
+  const holoX = Math.max(0, Math.min(100, light.x * 0.45 + (50 + normRy * 1.15) * 0.55));
+  const holoY = Math.max(0, Math.min(100, light.y * 0.45 + (50 - orbit.rx * 1.4) * 0.55));
+  const holoBgX = Math.max(0, Math.min(100, 50 + normRy * 1.65 + (light.x - 50) * 0.55));
+  const holoBgY = Math.max(0, Math.min(100, 50 - orbit.rx * 1.8 + (light.y - 50) * 0.55));
+  const holoAngle = Math.round(115 + normRy * 0.95 - orbit.rx * 0.65);
+  const holoHyp = Math.min(
+    1,
+    Math.max(
+      0.18,
+      Math.hypot((holoX - 50) / 50, (holoY - 50) / 50) * 0.85 + Math.abs(Math.sin((normRy * Math.PI) / 90)) * 0.35
+    )
+  );
+  const holoVarsStyle = {
+    '--holo-x': `${holoX.toFixed(1)}%`,
+    '--holo-y': `${holoY.toFixed(1)}%`,
+    '--holo-bg-x': `${holoBgX.toFixed(1)}%`,
+    '--holo-bg-y': `${holoBgY.toFixed(1)}%`,
+    '--holo-angle': `${holoAngle}deg`,
+    '--holo-hyp': holoHyp.toFixed(3),
+  } as React.CSSProperties;
+
   const thicknessPx = Math.min(26, Math.max(18, Math.round(16 + pageCount * 0.7)));
   const halfDepth = thicknessPx / 2;
 
   return (
-    <div className="relative flex w-full flex-col items-center justify-center px-4">
+    <div
+      className="relative flex w-full flex-col items-center justify-center px-4 transition-opacity duration-300 ease-out"
+      style={{ opacity: isFadingOut ? 0 : 1 }}
+    >
       {/* Grounded ambient studio shadow floating below the 3D book */}
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute bottom-16 h-10 w-[68%] max-w-[340px] rounded-[100%] bg-stone-950/35 blur-2xl transition-all duration-500 dark:bg-black/75 ${
-          isDragging || isOpening ? 'opacity-45' : 'animate-shadow-breathe'
+          isOpening ? 'opacity-0 scale-125' : isDragging ? 'opacity-45' : 'animate-shadow-breathe'
         }`}
       />
 
       {/* Interactive 3D Orbitable Stage */}
       <div
+        ref={stageElRef}
         className={`book-stage relative select-none ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         } ${isDragging || isOpening ? '' : 'animate-book-float'}`}
@@ -191,24 +238,23 @@ export function ClosedBook({
         role="region"
         aria-label={`${settings.title} 3D sketchbook. Drag to rotate, tap to open.`}
         style={{
+          ...holoVarsStyle,
           width: 'min(370px, 76vw, calc(58dvh / 1.414))',
           aspectRatio: '1 / 1.414',
           touchAction: 'none',
         }}
       >
-        {/* Inner 3D Solid Book Assembly */}
+        {/* Inner 3D Solid Book Assembly — lands dead-center & exact-scale onto OpenBook */}
         <div
           className="preserve-3d gpu-layer relative h-full w-full"
           style={{
             transition: isDragging
               ? 'none'
               : isOpening
-              ? 'transform 640ms cubic-bezier(0.22, 1, 0.36, 1)'
+              ? 'transform 680ms cubic-bezier(0.22, 1, 0.36, 1)'
               : 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1)',
             transform: isOpening
-              ? typeof window !== 'undefined' && window.innerWidth < 640
-                ? 'translateX(50%) scale(0.62) rotateX(4deg) rotateY(0deg)'
-                : 'translateX(36%) scale(0.92) rotateX(4deg) rotateY(0deg)'
+              ? `translate3d(0, ${openShiftY}px, 0) scale(${openScale}) translateX(50%) rotateX(0deg) rotateY(0deg)`
               : `rotateX(${orbit.rx.toFixed(2)}deg) rotateY(${orbit.ry.toFixed(2)}deg)`,
           }}
         >
@@ -243,6 +289,13 @@ export function ClosedBook({
               aria-hidden="true"
               className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 right-[14px] w-[7px] opacity-80"
             />
+              {/* Subtle interactive holo diffraction sweep on back leather too when foilStyle === 'holo' */}
+              {settings.foilStyle === 'holo' && (
+                <div
+                  aria-hidden="true"
+                  className="cover-holo-sheen pointer-events-none absolute inset-0 opacity-60"
+                />
+              )}
             {/* Blind-debossed back colophon seal */}
             <div className="pointer-events-none absolute inset-x-0 bottom-[10%] flex flex-col items-center gap-1 text-center">
               <div className={`font-serif text-xs tracking-[0.22em] uppercase ${foilClass} opacity-65`}>
@@ -376,13 +429,13 @@ export function ClosedBook({
             </div>
           </div>
 
-          {/* ================= HINGED FRONT BLACK LEATHER COVER (SWINGS OPEN IN 3D!) ================= */}
+          {/* ================= HINGED FRONT BLACK LEATHER COVER (SWINGS FLAT TO -180DEG!) ================= */}
           <div
             className="preserve-3d absolute inset-0 origin-left"
             style={{
-              transform: `translateZ(${halfDepth}px) rotateY(${coverSwung ? -162 : 0}deg)`,
+              transform: `translateZ(${halfDepth}px) rotateY(${coverSwung ? -180 : 0}deg)`,
               transition: isOpening
-                ? 'transform 640ms cubic-bezier(0.28, 0.08, 0.22, 1)'
+                ? 'transform 700ms cubic-bezier(0.22, 0.9, 0.28, 1)'
                 : 'none',
             }}
           >
@@ -413,6 +466,13 @@ export function ClosedBook({
                   background: `radial-gradient(circle at ${light.x}% ${light.y}%, rgba(255,252,244,0.14) 0%, rgba(255,255,255,0.03) 34%, rgba(0,0,0,0.36) 86%)`,
                 }}
               />
+              {/* Interactive Pokemon-card holographic rainbow glaze when Holo foil is chosen */}
+              {settings.foilStyle === 'holo' && (
+                <div
+                  aria-hidden="true"
+                  className="cover-holo-sheen pointer-events-none absolute inset-0"
+                />
+              )}
               {/* Spine hinge groove */}
               <div className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 left-[14px] w-[7px] opacity-85" />
               {/* Subtle debossed/embossed border */}
@@ -497,8 +557,12 @@ export function ClosedBook({
         </div>
       </div>
 
-      {/* Minimal Orbit, Emboss & Open Controls below the floating book */}
-      <div className="mt-16 flex flex-wrap items-center justify-center gap-2 text-xs text-stone-600 dark:text-stone-400">
+      {/* Minimal Orbit, Emboss & Open Controls — fade quietly as book unfolds */}
+      <div
+        className={`mt-16 flex flex-wrap items-center justify-center gap-2 text-xs text-stone-600 transition-opacity duration-200 dark:text-stone-400 ${
+          isOpening ? 'pointer-events-none opacity-0' : 'opacity-100'
+        }`}
+      >
         <button
           type="button"
           onClick={onOpen}

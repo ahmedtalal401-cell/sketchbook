@@ -1,9 +1,11 @@
 import pageFlipUrl from '../assets/audio/page_flip.mp3';
 import bookOpenUrl from '../assets/audio/book_open.mp3';
+import bookCloseUrl from '../assets/audio/book_close.mp3';
 
-// Real CC0 1.0 Public Domain microphone Foley recordings:
-// - page_flip.mp3: BookFlip2.wav (Voltiment555, OpenGameArt)
-// - book_open.mp3: snd_use_map.wav (Spring Spring, OpenGameArt)
+// Real CC0 1.0 Public Domain microphone Foley recordings from OpenGameArt (Voltiment555):
+// - page_flip.mp3: BookFlip2.wav (crisp single page turn)
+// - book_open.mp3: BookFlip1.wav (softened, warm hardcover opening)
+// - book_close.mp3: BookFlip4.wav (deepened, gentle hardcover close)
 
 const MUTE_KEY = 'folio-sound-muted';
 
@@ -65,6 +67,7 @@ function ensureBuffersLoaded(): void {
   loadingPromise = Promise.all([
     decodeAsset(ctx, pageFlipUrl),
     decodeAsset(ctx, bookOpenUrl),
+    decodeAsset(ctx, bookCloseUrl),
   ]).then(() => {});
 }
 
@@ -107,7 +110,6 @@ function playClip(url: string, volume: number, rateMin: number, rateMax: number)
     }
   }
 
-  // Fallback for very first tap before Web Audio decode finishes
   try {
     const el = new Audio(url);
     el.volume = Math.max(0, Math.min(1, volume));
@@ -129,7 +131,11 @@ export function playPageSettleSound(): void {
   playClip(pageFlipUrl, 0.2, 0.86, 0.96);
 }
 
-/** Warm real-world book cover open / close rustle */
+/** Subtle, warm hardcover book opening / closing Foley recording */
 export function playCoverSound(opening: boolean): void {
-  playClip(bookOpenUrl, opening ? 0.36 : 0.26, opening ? 0.95 : 0.78, opening ? 1.04 : 0.86);
+  if (opening) {
+    playClip(bookOpenUrl, 0.28, 0.94, 1.03);
+  } else {
+    playClip(bookCloseUrl, 0.26, 0.96, 1.04);
+  }
 }

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, X } from 'lucide-react';
 import type {
   BookSettings,
@@ -44,6 +44,7 @@ export function SettingsModal({
   onResetSample,
 }: SettingsModalProps) {
   const importRef = useRef<HTMLInputElement | null>(null);
+  const [holoTilt, setHoloTilt] = useState({ px: 50, py: 40 });
 
   if (!isOpen) return null;
 
@@ -83,17 +84,39 @@ export function SettingsModal({
         </div>
 
         <div className="space-y-5">
-          {/* Live Black Leather Embossing Preview */}
+          {/* Live Black Leather Embossing Preview (tilt with mouse or finger to preview Holo foil!) */}
           <div
-            className="relative mx-auto flex h-44 w-full max-w-[320px] flex-col items-center justify-between overflow-hidden rounded-lg px-6 py-5 text-center shadow-lg"
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const px = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+              const py = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+              setHoloTilt({ px, py });
+            }}
+            className="relative mx-auto flex h-44 w-full max-w-[320px] flex-col items-center justify-between overflow-hidden rounded-lg px-6 py-5 text-center shadow-lg transition-transform duration-150 ease-out"
             style={{
               backgroundColor: '#131312',
               backgroundImage: `url(${COVER_LEATHER_TEXTURE})`,
               backgroundSize: '260px auto',
+              transform: `perspective(700px) rotateX(${((50 - holoTilt.py) * 0.22).toFixed(1)}deg) rotateY(${((holoTilt.px - 50) * 0.26).toFixed(1)}deg)`,
               boxShadow:
                 '0 14px 28px -12px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.14)',
-            }}
+              '--holo-x': `${holoTilt.px.toFixed(1)}%`,
+              '--holo-y': `${holoTilt.py.toFixed(1)}%`,
+              '--holo-bg-x': `${(18 + holoTilt.px * 0.64).toFixed(1)}%`,
+              '--holo-bg-y': `${(18 + holoTilt.py * 0.64).toFixed(1)}%`,
+              '--holo-angle': `${Math.round(92 + (holoTilt.px - 50) * 1.15)}deg`,
+              '--holo-hyp': Math.min(
+                1,
+                Math.max(0.28, Math.hypot((holoTilt.px - 50) / 50, (holoTilt.py - 50) / 50) * 0.95)
+              ).toFixed(3),
+            } as React.CSSProperties}
           >
+            {settings.foilStyle === 'holo' && (
+              <div
+                aria-hidden="true"
+                className="cover-holo-sheen pointer-events-none absolute inset-0"
+              />
+            )}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.08] via-transparent to-black/50"

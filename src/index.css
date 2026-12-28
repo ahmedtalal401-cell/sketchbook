@@ -231,60 +231,203 @@
     0px 3px 7px rgba(0, 0, 0, 0.55);
 }
 
-@keyframes holo-shift {
-  0% {
-    background-position: 0% 50%;
+/* Reactive Pokemon-card style optical holographic foil variables (updated live by 3D tilt & pointer) */
+:root {
+  --holo-x: 50%;
+  --holo-y: 38%;
+  --holo-bg-x: 50%;
+  --holo-bg-y: 50%;
+  --holo-angle: 118deg;
+  --holo-hyp: 0.55;
+}
+
+@keyframes holo-idle-shimmer {
+  0%,
+  100% {
+    background-position: 28% 36%, 62% 58%, 0% 50%;
   }
   50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
+    background-position: 72% 64%, 38% 42%, 100% 50%;
   }
 }
 
+/* Interactive holographic cover foil text — fires rainbow diffraction bands as the 3D book spins */
 .debossed-holo,
 .embossed-holo {
-  background: linear-gradient(
-    115deg,
-    #f9a8d4 0%,
-    #fde68a 20%,
-    #6ee7b7 40%,
-    #93c5fd 60%,
-    #c4b5fd 80%,
-    #f9a8d4 100%
-  );
-  background-size: 240% 240%;
+  background-image:
+    radial-gradient(
+      farthest-corner circle at var(--holo-x) var(--holo-y),
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(255, 255, 255, 0.42) 18%,
+      rgba(0, 0, 0, 0) 54%
+    ),
+    repeating-linear-gradient(
+      var(--holo-angle),
+      #ff5da2 0%,
+      #ffd95e 11%,
+      #4fffb0 22%,
+      #42c6ff 33%,
+      #9d7bff 44%,
+      #ff5da2 55%
+    ),
+    repeating-linear-gradient(
+      calc(var(--holo-angle) + 52deg),
+      rgba(255, 255, 255, 0.25) 0px,
+      rgba(255, 255, 255, 0) 2px,
+      rgba(0, 0, 0, 0.25) 4px
+    );
+  background-size: 160% 160%, 260% 260%, 100% 100%;
+  background-position: var(--holo-x) var(--holo-y), var(--holo-bg-x) var(--holo-bg-y), center;
+  background-blend-mode: screen, normal, overlay;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: holo-shift 5.5s ease-in-out infinite;
+  filter:
+    brightness(calc(0.88 + var(--holo-hyp) * 0.42))
+    contrast(1.32)
+    saturate(1.45);
 }
 
 .debossed-holo {
-  filter: drop-shadow(0px -1px 0px rgba(0, 0, 0, 0.82)) drop-shadow(0px 1px 0px rgba(255, 255, 255, 0.12));
+  filter:
+    brightness(calc(0.86 + var(--holo-hyp) * 0.42))
+    contrast(1.35)
+    saturate(1.45)
+    drop-shadow(0px -1px 0px rgba(0, 0, 0, 0.88))
+    drop-shadow(0px 1px 0px rgba(255, 255, 255, 0.14));
 }
 
 .embossed-holo {
-  filter: drop-shadow(0px 2px 2px rgba(0, 0, 0, 0.92)) drop-shadow(0px -0.5px 0px rgba(255, 255, 255, 0.35));
+  filter:
+    brightness(calc(0.9 + var(--holo-hyp) * 0.46))
+    contrast(1.38)
+    saturate(1.5)
+    drop-shadow(0px 2px 3px rgba(0, 0, 0, 0.96))
+    drop-shadow(0px -0.5px 0px rgba(255, 255, 255, 0.45));
 }
 
-/* Masked prismatic rainbow sheen conforming cleanly to any cutout sticker silhouette */
-.sticker-holo-overlay {
-  background: linear-gradient(
-    125deg,
-    rgba(255, 92, 168, 0.65) 0%,
-    rgba(255, 224, 102, 0.62) 18%,
-    rgba(82, 242, 184, 0.64) 36%,
-    rgba(96, 178, 255, 0.68) 54%,
-    rgba(196, 132, 255, 0.66) 72%,
-    rgba(255, 255, 255, 0.72) 84%,
-    rgba(255, 92, 168, 0.65) 100%
-  );
-  background-size: 260% 260%;
+/* Full leather cover faint iridescent diffraction sweep when foilStyle === 'holo' */
+.cover-holo-sheen {
+  background-image:
+    radial-gradient(
+      ellipse 70% 58% at var(--holo-x) var(--holo-y),
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(165, 243, 252, 0.1) 28%,
+      rgba(0, 0, 0, 0) 68%
+    ),
+    repeating-linear-gradient(
+      var(--holo-angle),
+      rgba(255, 70, 150, 0.22) 0%,
+      rgba(255, 220, 60, 0.18) 8%,
+      rgba(50, 255, 175, 0.22) 16%,
+      rgba(60, 185, 255, 0.24) 24%,
+      rgba(165, 100, 255, 0.22) 32%,
+      rgba(255, 70, 150, 0.22) 40%
+    ),
+    repeating-linear-gradient(
+      calc(var(--holo-angle) - 42deg),
+      rgba(255, 255, 255, 0.08) 0px,
+      rgba(255, 255, 255, 0) 3px,
+      rgba(0, 0, 0, 0.12) 6px
+    );
+  background-size: 140% 140%, 280% 280%, 100% 100%;
+  background-position: var(--holo-x) var(--holo-y), var(--holo-bg-x) var(--holo-bg-y), center;
   mix-blend-mode: color-dodge;
-  opacity: 0.78;
-  animation: holo-shift 4.2s ease-in-out infinite;
+  opacity: calc(0.28 + var(--holo-hyp) * 0.62);
+}
+
+/* ==================== 3-LAYER POKEMON CARD HOLOGRAPHIC STICKER STACK ==================== */
+
+/* Layer 1: High-frequency prismatic diffraction rainbow bands + fine interference lines */
+.sticker-holo-foil {
+  background-image:
+    repeating-linear-gradient(
+      var(--holo-angle),
+      #251b47 0%,
+      #ff3d9a 8%,
+      #ffe14d 16%,
+      #2effa3 24%,
+      #29b8ff 32%,
+      #9b5cff 40%,
+      #251b47 48%
+    ),
+    repeating-linear-gradient(
+      calc(var(--holo-angle) + 56deg),
+      rgba(255, 255, 255, 0.48) 0px,
+      rgba(0, 0, 0, 0.22) 1.5px,
+      rgba(255, 255, 255, 0.2) 3px,
+      rgba(0, 0, 0, 0.34) 4.5px
+    );
+  background-size: 300% 300%, 160% 160%;
+  background-position: var(--holo-bg-x) var(--holo-bg-y), calc(100% - var(--holo-bg-x)) calc(100% - var(--holo-bg-y));
+  background-blend-mode: overlay;
+  mix-blend-mode: screen;
+  opacity: calc(0.32 + var(--holo-hyp) * 0.42);
+  filter:
+    brightness(calc(0.68 + var(--holo-hyp) * 0.56))
+    contrast(1.42)
+    saturate(1.55);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+/* Layer 2: Cosmos holographic micro-glitter & diamond sparkles reacting to light beam */
+.sticker-holo-glitter {
+  background-image:
+    radial-gradient(circle at 18% 24%, #ffffff 0%, #fff7b2 1.3px, transparent 3.2px),
+    radial-gradient(circle at 74% 18%, #a5f3fc 0%, #38bdf8 1.5px, transparent 3.6px),
+    radial-gradient(circle at 46% 62%, #fbcfe8 0%, #f472b6 1.6px, transparent 3.8px),
+    radial-gradient(circle at 82% 76%, #bbf7d0 0%, #34d399 1.4px, transparent 3.4px),
+    radial-gradient(circle at 26% 78%, #ddd6fe 0%, #a78bfa 1.5px, transparent 3.6px),
+    radial-gradient(circle at 58% 36%, #ffffff 0%, #fde68a 1.1px, transparent 2.9px),
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(255, 255, 255, 0.36) 0deg 3deg,
+      transparent 3deg 24deg
+    );
+  background-size: 36px 36px, 44px 44px, 32px 32px, 48px 48px, 40px 40px, 28px 28px, 56px 56px;
+  background-position:
+    calc(var(--holo-x) * 0.22) calc(var(--holo-y) * 0.22),
+    calc(var(--holo-x) * -0.18) calc(var(--holo-y) * 0.24),
+    calc(var(--holo-x) * 0.26) calc(var(--holo-y) * -0.2),
+    calc(var(--holo-x) * -0.22) calc(var(--holo-y) * -0.26),
+    calc(var(--holo-x) * 0.16) calc(var(--holo-y) * 0.28),
+    calc(var(--holo-x) * -0.28) calc(var(--holo-y) * 0.16),
+    var(--holo-bg-x) var(--holo-bg-y);
+  mix-blend-mode: screen;
+  opacity: calc(0.24 + var(--holo-hyp) * 0.62);
+  filter: brightness(calc(0.75 + var(--holo-hyp) * 0.8)) contrast(1.55) saturate(1.7);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+/* Layer 3: Blazing specular foil glare sweep anchored directly to tilt & cursor angle */
+.sticker-holo-glare {
+  background-image:
+    radial-gradient(
+      farthest-corner circle at var(--holo-x) var(--holo-y),
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(220, 248, 255, 0.42) 14%,
+      rgba(180, 238, 255, 0.12) 34%,
+      transparent 66%
+    ),
+    linear-gradient(
+      var(--holo-angle),
+      transparent 30%,
+      rgba(255, 255, 255, 0.42) 48%,
+      rgba(255, 255, 255, 0.12) 54%,
+      transparent 70%
+    );
+  mix-blend-mode: screen;
+  opacity: calc(0.28 + var(--holo-hyp) * 0.56);
   -webkit-mask-size: contain;
   mask-size: contain;
   -webkit-mask-repeat: no-repeat;

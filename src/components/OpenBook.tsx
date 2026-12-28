@@ -375,6 +375,21 @@ export function OpenBook({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // Update interactive Pokemon-card holo vars directly on DOM (zero React re-renders!)
+      const stage = stageRef.current;
+      if (stage) {
+        const rect = stage.getBoundingClientRect();
+        const px = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+        const py = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+        const hyp = Math.min(1, Math.max(0.22, Math.hypot((px - 50) / 50, (py - 50) / 50)));
+        stage.style.setProperty('--holo-x', `${px.toFixed(1)}%`);
+        stage.style.setProperty('--holo-y', `${py.toFixed(1)}%`);
+        stage.style.setProperty('--holo-bg-x', `${(20 + px * 0.6).toFixed(1)}%`);
+        stage.style.setProperty('--holo-bg-y', `${(20 + py * 0.6).toFixed(1)}%`);
+        stage.style.setProperty('--holo-angle', `${Math.round(92 + (px - 50) * 0.85 - (py - 50) * 0.45)}deg`);
+        stage.style.setProperty('--holo-hyp', hyp.toFixed(3));
+      }
+
       const d = dragRef.current;
       if (!d || d.pointerId !== e.pointerId) return;
 

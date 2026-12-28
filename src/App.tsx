@@ -42,6 +42,7 @@ export default function App() {
 
   const [isOpen, setIsOpen] = useState(false);
   const [isOpeningAnim, setIsOpeningAnim] = useState(false);
+  const [isCrossfading, setIsCrossfading] = useState(false);
   const [currentSpreadIndex, setCurrentSpreadIndex] = useState(0);
 
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -56,6 +57,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const openTimerRef = useRef<number | null>(null);
+  const crossfadeTimerRef = useRef<number | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = useCallback((msg: string) => {
@@ -75,6 +77,7 @@ export default function App() {
     return () => {
       active = false;
       if (openTimerRef.current) window.clearTimeout(openTimerRef.current);
+      if (crossfadeTimerRef.current) window.clearTimeout(crossfadeTimerRef.current);
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
@@ -141,21 +144,36 @@ export default function App() {
   const handleOpenBook = useCallback(() => {
     if (isOpen || isOpeningAnim) return;
     playCoverSound(true);
+    setCurrentSpreadIndex(0);
     setIsOpeningAnim(true);
+    setIsCrossfading(false);
+
+    if (openTimerRef.current) window.clearTimeout(openTimerRef.current);
+    if (crossfadeTimerRef.current) window.clearTimeout(crossfadeTimerRef.current);
+
+    // Mount OpenBook underneath at exact geometry as cover lands flat, then softly dissolve ClosedBook away
     openTimerRef.current = window.setTimeout(() => {
-      setIsOpeningAnim(false);
-      setIsOpen(true);
-    }, 620);
+      setIsCrossfading(true);
+      crossfadeTimerRef.current = window.setTimeout(() => {
+        setIsOpen(true);
+        setIsOpeningAnim(false);
+        setIsCrossfading(false);
+      }, 280);
+    }, 520);
   }, [isOpen, isOpeningAnim]);
 
   const handleToggleOpen = useCallback(() => {
-    if (isOpen) {
+    if (isOpen || isCrossfading) {
       playCoverSound(false);
+      if (openTimerRef.current) window.clearTimeout(openTimerRef.current);
+      if (crossfadeTimerRef.current) window.clearTimeout(crossfadeTimerRef.current);
+      setIsOpeningAnim(false);
+      setIsCrossfading(false);
       setIsOpen(false);
     } else {
       handleOpenBook();
     }
-  }, [handleOpenBook, isOpen]);
+  }, [handleOpenBook, isCrossfading, isOpen]);
 
   const handleToggleSound = useCallback(() => {
     setSoundMutedState((prev) => {
@@ -641,64 +659,78 @@ export default function App() {
         onToggleSound={handleToggleSound}
       />
 
-      {/* Main Studio Stage — centered floating closed A5 sketchbook or open double-page spread */}
+      {/* Main Studio Stage — seamless 3D cover-to-spread cross-layer transition */}
       <main
         className="relative flex flex-1 items-center justify-center overflow-hidden pb-3 md:pb-6"
         onClick={() => {
           if (selectedStickerId) setSelectedStickerId(null);
         }}
       >
-        {!isOpen ? (
-          <ClosedBook
-            settings={data.settings}
-            pageCount={data.pages.length}
-            isOpening={isOpeningAnim}
-            selectedStickerId={selectedStickerId}
-            onSelectSticker={setSelectedStickerId}
-            onUpdateCoverSticker={handleUpdateCoverSticker}
-            onDeleteCoverSticker={handleDeleteCoverSticker}
-            onOpenEmboss={() => {
-              setSelectedStickerId(null);
-              setSettingsOpen(true);
-            }}
-            onOpen={() => {
-              setSelectedStickerId(null);
-              handleOpenBook();
-            }}
-          />
-        ) : (
-          <OpenBook
-            settings={data.settings}
-            pages={data.pages}
-            spreads={spreads}
-            currentSpreadIndex={currentSpreadIndex}
-            bookmarkSpreadIndex={bookmarkSpreadIndex}
-            onChangeSpread={setCurrentSpreadIndex}
-            onCloseBook={() => {
-              setSelectedStickerId(null);
-              playCoverSound(false);
-              setIsOpen(false);
-            }}
-            onToggleBookmark={handleToggleBookmark}
-            onAddSketchToPage={handleAddSketchToSide}
-            onEditPage={(page) => {
-              setSelectedStickerId(null);
-              setEditingPage(page);
-              setUploadModalOpen(true);
-            }}
-            onInspectPage={(page) => {
-              setSelectedStickerId(null);
-              setInspectingPage(page);
-            }}
-            onDeletePage={handleDeletePage}
-            onCycleBlendMode={handleCycleBlendMode}
-            onAppendNewPage={handleAppendBlankPage}
-            selectedStickerId={selectedStickerId}
-            onSelectSticker={setSelectedStickerId}
-            onAddStickerToPage={handleOpenStickersForPage}
-            onUpdatePageSticker={handleUpdatePageSticker}
-            onDeletePageSticker={handleDeletePageSticker}
-          />
+        {(isOpen || isCrossfading) && (
+          <div
+            className="flex w-full items-center justify-center transition-opacity duration-300 ease-out"
+            style={{ opacity: isOpen ? 1 : isCrossfading ? 1 : 0 }}
+          >
+            <OpenBook
+              settings={data.settings}
+              pages={data.pages}
+              spreads={spreads}
+              currentSpreadIndex={currentSpreadIndex}
+              bookmarkSpreadIndex={bookmarkSpreadIndex}
+              onChangeSpread={setCurrentSpreadIndex}
+              onCloseBook={() => {
+                setSelectedStickerId(null);
+                playCoverSound(false);
+                setIsOpen(false);
+              }}
+              onToggleBookmark={handleToggleBookmark}
+              onAddSketchToPage={handleAddSketchToSide}
+              onEditPage={(page) => {
+                setSelectedStickerId(null);
+                setEditingPage(page);
+                setUploadModalOpen(true);
+              }}
+              onInspectPage={(page) => {
+                setSelectedStickerId(null);
+                setInspectingPage(page);
+              }}
+              onDeletePage={handleDeletePage}
+              onCycleBlendMode={handleCycleBlendMode}
+              onAppendNewPage={handleAppendBlankPage}
+              selectedStickerId={selectedStickerId}
+              onSelectSticker={setSelectedStickerId}
+              onAddStickerToPage={handleOpenStickersForPage}
+              onUpdatePageSticker={handleUpdatePageSticker}
+              onDeletePageSticker={handleDeletePageSticker}
+            />
+          </div>
+        )}
+
+        {!isOpen && (
+          <div
+            className={`flex w-full items-center justify-center ${
+              isCrossfading ? 'pointer-events-none absolute inset-0 z-30' : ''
+            }`}
+          >
+            <ClosedBook
+              settings={data.settings}
+              pageCount={data.pages.length}
+              isOpening={isOpeningAnim}
+              isFadingOut={isCrossfading}
+              selectedStickerId={selectedStickerId}
+              onSelectSticker={setSelectedStickerId}
+              onUpdateCoverSticker={handleUpdateCoverSticker}
+              onDeleteCoverSticker={handleDeleteCoverSticker}
+              onOpenEmboss={() => {
+                setSelectedStickerId(null);
+                setSettingsOpen(true);
+              }}
+              onOpen={() => {
+                setSelectedStickerId(null);
+                handleOpenBook();
+              }}
+            />
+          </div>
         )}
       </main>
 

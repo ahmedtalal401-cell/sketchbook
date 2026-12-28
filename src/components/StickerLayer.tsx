@@ -192,16 +192,34 @@ export const StickerLayer = memo(function StickerLayer({
                 }}
               />
 
-              {/* Masked prismatic holographic rainbow foil */}
+              {/* 3-layer tilt-reactive Pokemon-card holographic foil stack */}
               {isHolo && (
-                <div
-                  aria-hidden="true"
-                  className="sticker-holo-overlay pointer-events-none absolute inset-0"
-                  style={{
-                    WebkitMaskImage: maskCss,
-                    maskImage: maskCss,
-                  }}
-                />
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="sticker-holo-foil pointer-events-none absolute inset-0"
+                    style={{
+                      WebkitMaskImage: maskCss,
+                      maskImage: maskCss,
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="sticker-holo-glitter pointer-events-none absolute inset-0"
+                    style={{
+                      WebkitMaskImage: maskCss,
+                      maskImage: maskCss,
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="sticker-holo-glare pointer-events-none absolute inset-0"
+                    style={{
+                      WebkitMaskImage: maskCss,
+                      maskImage: maskCss,
+                    }}
+                  />
+                </>
               )}
 
               {/* Masked 3D raised puffy dome lighting & specular gloss */}

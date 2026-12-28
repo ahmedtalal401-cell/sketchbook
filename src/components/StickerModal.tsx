@@ -117,6 +117,7 @@ export function StickerModal({
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [previewTilt, setPreviewTilt] = useState({ px: 50, py: 42 });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -330,6 +331,12 @@ export function StickerModal({
               setIsDragging(false);
               void handleIncomingFile(e.dataTransfer.files?.[0]);
             }}
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const px = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+              const py = Math.max(0, Math.min(100, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+              setPreviewTilt({ px, py });
+            }}
             className={`relative flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-dashed p-5 transition-colors ${
               isDragging
                 ? 'border-stone-900 bg-stone-200/70 dark:border-stone-100 dark:bg-stone-800/70'
@@ -340,15 +347,25 @@ export function StickerModal({
                 activeTarget?.kind === 'cover'
                   ? 'radial-gradient(circle at 50% 45%, #2b2a27 0%, #151412 100%)'
                   : undefined,
-            }}
+              perspective: '800px',
+              '--holo-x': `${previewTilt.px.toFixed(1)}%`,
+              '--holo-y': `${previewTilt.py.toFixed(1)}%`,
+              '--holo-bg-x': `${(18 + previewTilt.px * 0.64).toFixed(1)}%`,
+              '--holo-bg-y': `${(18 + previewTilt.py * 0.64).toFixed(1)}%`,
+              '--holo-angle': `${Math.round(95 + (previewTilt.px - 50) * 1.1)}deg`,
+              '--holo-hyp': Math.min(
+                1,
+                Math.max(0.28, Math.hypot((previewTilt.px - 50) / 50, (previewTilt.py - 50) / 50) * 0.95)
+              ).toFixed(3),
+            } as React.CSSProperties}
           >
             {previewUrl ? (
               <div className="flex flex-col items-center gap-3">
                 <div
-                  className="relative flex h-36 w-36 items-center justify-center"
+                  className="relative flex h-36 w-36 items-center justify-center transition-transform duration-150 ease-out"
                   style={{
                     filter: getStickerFilter(finish, holographic, puffy),
-                    transform: puffy ? 'scale(1.04)' : undefined,
+                    transform: `rotateX(${((50 - previewTilt.py) * 0.34).toFixed(1)}deg) rotateY(${((previewTilt.px - 50) * 0.38).toFixed(1)}deg)${puffy ? ' scale(1.05)' : ''}`,
                   }}
                 >
                   <img
@@ -363,14 +380,32 @@ export function StickerModal({
                     }}
                   />
                   {holographic && !isAiRunning && (
-                    <div
-                      aria-hidden="true"
-                      className="sticker-holo-overlay pointer-events-none absolute inset-0"
-                      style={{
-                        WebkitMaskImage: `url("${previewUrl}")`,
-                        maskImage: `url("${previewUrl}")`,
-                      }}
-                    />
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="sticker-holo-foil pointer-events-none absolute inset-0"
+                        style={{
+                          WebkitMaskImage: `url("${previewUrl}")`,
+                          maskImage: `url("${previewUrl}")`,
+                        }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="sticker-holo-glitter pointer-events-none absolute inset-0"
+                        style={{
+                          WebkitMaskImage: `url("${previewUrl}")`,
+                          maskImage: `url("${previewUrl}")`,
+                        }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="sticker-holo-glare pointer-events-none absolute inset-0"
+                        style={{
+                          WebkitMaskImage: `url("${previewUrl}")`,
+                          maskImage: `url("${previewUrl}")`,
+                        }}
+                      />
+                    </>
                   )}
                   {puffy && !isAiRunning && (
                     <>
