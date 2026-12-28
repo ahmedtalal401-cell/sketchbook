@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Upload, X } from 'lucide-react';
+import { Camera, Scissors, Undo2, Upload, X } from 'lucide-react';
 import type { StickerFinish } from '../types/sketchbook';
 import { readAndProcessStickerImage } from '../utils/storage';
 
@@ -44,6 +44,49 @@ const FINISH_OPTIONS: ReadonlyArray<{
   },
 ];
 
+/** Scales large phone photos down before AI segmentation for fast mobile inference */
+async function downscaleForAi(file: File, maxDim = 960): Promise<Blob> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width <= maxDim && height <= maxDim) {
+          resolve(file);
+          return;
+        }
+        const ratio = Math.min(maxDim / width, maxDim / height);
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob((b) => resolve(b || file), 'image/png');
+      };
+      img.onerror = () => resolve(file);
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => resolve(file);
+    reader.readAsDataURL(file);
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not convert cutout image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function StickerModal({
   isOpen,
   targets,
@@ -58,8 +101,12 @@ export function StickerModal({
 
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>(defaultTargetKey);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [originalUrl, setOriginalUrl] = useState<string>('');
   const [previewUrl, setPreviewUrl] = useState<string>('');
-  const [removeWhiteBg, setRemoveWhiteBg] = useState<boolean>(true);
+  const [aiApplied, setAiApplied] = useState<boolean>(false);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const [isAiRunning, setIsAiRunning] = useState<boolean>(false);
+  const [removeWhiteBg, setRemoveWhiteBg] = useState<boolean>(false);
   const [finish, setFinish] = useState<StickerFinish>('diecut');
   const [saveToTray, setSaveToTray] = useState<boolean>(true);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -70,8 +117,12 @@ export function StickerModal({
     if (!isOpen) return;
     setSelectedTargetKey(defaultTargetKey);
     setSelectedFile(null);
+    setOriginalUrl('');
     setPreviewUrl('');
-    setRemoveWhiteBg(true);
+    setAiApplied(false);
+    setAiStatus(null);
+    setIsAiRunning(false);
+    setRemoveWhiteBg(false);
     setFinish('diecut');
     setErrorMsg(null);
     setIsDragging(false);
@@ -83,6 +134,10 @@ export function StickerModal({
     try {
       const processed = await readAndProcessStickerImage(file, knockoutWhite);
       setPreviewUrl(processed);
+      if (!knockoutWhite) {
+        setOriginalUrl(processed);
+      }
+      setAiApplied(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to process sticker.');
     } finally {
@@ -98,23 +153,77 @@ export function StickerModal({
         return;
       }
       setSelectedFile(file);
-      // If user uploads a transparent PNG, keep alpha cleanly by defaulting white knockout off
-      const autoKnockout = file.type !== 'image/png' && file.type !== 'image/webp';
-      setRemoveWhiteBg(autoKnockout);
-      await processFile(file, autoKnockout);
+      setRemoveWhiteBg(false);
+      setAiStatus(null);
+      setAiApplied(false);
+      await processFile(file, false);
     },
     [processFile]
   );
 
+  // Real WhatsApp-style in-browser AI subject segmentation (100% free, no API key needed!)
+  const handleAiCutout = useCallback(async () => {
+    if (!selectedFile && !previewUrl) return;
+    setIsAiRunning(true);
+    setErrorMsg(null);
+    setAiStatus('Loading AI cutout model…');
+
+    try {
+      const { removeBackground } = await import('@imgly/background-removal');
+      const source: Blob | string = selectedFile
+        ? await downscaleForAi(selectedFile, 960)
+        : previewUrl;
+
+      const cutoutBlob = await removeBackground(source, {
+        output: { format: 'image/png', quality: 0.92 },
+        progress: (key: string, current: number, total: number) => {
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((current / total) * 100));
+            if (key.includes('fetch')) {
+              setAiStatus(`Downloading AI model… ${pct}%`);
+            } else {
+              setAiStatus(`Cutting subject… ${pct}%`);
+            }
+          }
+        },
+      });
+
+      const dataUrl = await blobToDataUrl(cutoutBlob);
+      setPreviewUrl(dataUrl);
+      setRemoveWhiteBg(false);
+      setAiApplied(true);
+      setFinish('diecut');
+      setAiStatus('Subject cut out — ready to stick!');
+    } catch (err) {
+      console.error('AI cutout failed:', err);
+      setErrorMsg(
+        'AI background removal needs an internet connection on first use. You can also try "Remove white background" below.'
+      );
+      setAiStatus(null);
+    } finally {
+      setIsAiRunning(false);
+    }
+  }, [previewUrl, selectedFile]);
+
   const handleToggleKnockout = useCallback(
     async (checked: boolean) => {
       setRemoveWhiteBg(checked);
+      setAiApplied(false);
+      setAiStatus(null);
       if (selectedFile) {
         await processFile(selectedFile, checked);
       }
     },
     [processFile, selectedFile]
   );
+
+  const handleUndoCutout = useCallback(() => {
+    if (!originalUrl) return;
+    setPreviewUrl(originalUrl);
+    setAiApplied(false);
+    setRemoveWhiteBg(false);
+    setAiStatus(null);
+  }, [originalUrl]);
 
   if (!isOpen) return null;
 
@@ -128,10 +237,12 @@ export function StickerModal({
       target: activeTarget,
       imageUrl: previewUrl,
       finish,
-      saveToTray: saveToTray && Boolean(selectedFile),
+      saveToTray: saveToTray && Boolean(selectedFile || aiApplied),
     });
     onClose();
   };
+
+  const busy = isProcessing || isAiRunning;
 
   return (
     <div
@@ -142,14 +253,14 @@ export function StickerModal({
       onClick={onClose}
     >
       <div
-        className="subtle-scroll flex max-h-[90dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-[#f7f5f0] text-stone-900 shadow-2xl dark:bg-[#1b1a18] dark:text-stone-100"
+        className="subtle-scroll flex max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-[#f7f5f0] text-stone-900 shadow-2xl dark:bg-[#1b1a18] dark:text-stone-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-stone-900/10 px-6 py-4 dark:border-white/10">
           <div>
             <h2 className="font-serif text-2xl font-medium tracking-tight">Add Sticker</h2>
             <p className="text-xs text-stone-500 dark:text-stone-400">
-              Upload any photo or transparent cutout from your phone or computer.
+              Pick a photo and tap AI Cutout to peel the subject out like a real sticker.
             </p>
           </div>
           <button
@@ -210,7 +321,7 @@ export function StickerModal({
               setIsDragging(false);
               void handleIncomingFile(e.dataTransfer.files?.[0]);
             }}
-            className={`relative flex min-h-[190px] flex-col items-center justify-center rounded-xl border border-dashed p-5 transition-colors ${
+            className={`relative flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-dashed p-5 transition-colors ${
               isDragging
                 ? 'border-stone-900 bg-stone-200/70 dark:border-stone-100 dark:bg-stone-800/70'
                 : 'border-stone-400/50 bg-[#ece8df] dark:border-stone-600 dark:bg-black/30'
@@ -224,11 +335,13 @@ export function StickerModal({
           >
             {previewUrl ? (
               <div className="flex flex-col items-center gap-3">
-                <div className="flex h-32 w-32 items-center justify-center">
+                <div className="flex h-36 w-36 items-center justify-center">
                   <img
                     src={previewUrl}
                     alt="Sticker preview"
-                    className="max-h-full max-w-full object-contain"
+                    className={`max-h-full max-w-full object-contain transition-opacity ${
+                      isAiRunning ? 'opacity-45' : 'opacity-100'
+                    }`}
                     style={{
                       mixBlendMode: finish === 'blend' ? 'multiply' : 'normal',
                       filter:
@@ -241,11 +354,16 @@ export function StickerModal({
                   />
                 </div>
                 <span
-                  className={`text-[11px] ${
-                    activeTarget?.kind === 'cover' ? 'text-stone-400' : 'text-stone-500 dark:text-stone-400'
+                  className={`text-[11px] font-medium ${
+                    activeTarget?.kind === 'cover'
+                      ? 'text-stone-300'
+                      : 'text-stone-600 dark:text-stone-300'
                   }`}
                 >
-                  {isProcessing ? 'Cutting edges…' : 'Preview on ' + (activeTarget?.label.toLowerCase() ?? 'page')}
+                  {aiStatus ||
+                    (isProcessing
+                      ? 'Preparing image…'
+                      : `Preview on ${activeTarget?.label.toLowerCase() ?? 'page'}`)}
                 </span>
               </div>
             ) : (
@@ -260,14 +378,14 @@ export function StickerModal({
               >
                 <Upload className="h-6 w-6 opacity-70" strokeWidth={1.6} />
                 <span className="font-serif text-base italic">
-                  {isProcessing ? 'Preparing sticker…' : 'Tap to pick a sticker or photo'}
+                  {isProcessing ? 'Preparing sticker…' : 'Tap to pick any photo or sticker'}
                 </span>
                 <span className="text-[11px] opacity-65">PNG, JPG, WebP, or GIF</span>
               </button>
             )}
           </div>
 
-          {/* Mobile / Desktop file & camera buttons */}
+          {/* Mobile / Desktop file, camera, and AI subject cutout triggers */}
           <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
@@ -293,22 +411,49 @@ export function StickerModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full border border-stone-900/15 bg-white px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-900/40 dark:border-white/15 dark:bg-stone-900 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={busy}
+              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full border border-stone-900/15 bg-white px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-900/40 disabled:opacity-50 dark:border-white/15 dark:bg-stone-900 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span>{selectedFile ? 'Change Image' : 'From Phone / Files'}</span>
+              <span>{previewUrl ? 'Change Photo' : 'From Phone / Files'}</span>
             </button>
             <button
               type="button"
               onClick={() => cameraInputRef.current?.click()}
-              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full border border-stone-900/15 bg-white px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-900/40 dark:border-white/15 dark:bg-stone-900 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={busy}
+              className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full border border-stone-900/15 bg-white px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-900/40 disabled:opacity-50 dark:border-white/15 dark:bg-stone-900 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Camera className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Take Photo</span>
             </button>
+
+            {/* Primary WhatsApp-style AI Cutout button */}
+            {previewUrl && !aiApplied && (
+              <button
+                type="button"
+                onClick={() => void handleAiCutout()}
+                disabled={busy}
+                className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-stone-50 shadow-sm transition-colors hover:bg-stone-800 disabled:opacity-60 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-white whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Scissors className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <span>{isAiRunning ? 'Cutting Out…' : 'AI Cutout'}</span>
+              </button>
+            )}
+
+            {aiApplied && originalUrl && (
+              <button
+                type="button"
+                onClick={handleUndoCutout}
+                disabled={busy}
+                className="flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-full border border-stone-900/15 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:border-stone-900/40 dark:border-white/15 dark:bg-stone-900 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Undo2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <span>Undo Cutout</span>
+              </button>
+            )}
           </div>
 
-          {/* Finish & white-background cutout options */}
+          {/* Finish & quick background options */}
           <div className="space-y-3">
             <div className="flex items-center gap-1 rounded-lg bg-stone-900/[0.06] p-1 dark:bg-white/[0.07]">
               {FINISH_OPTIONS.map((opt) => (
@@ -331,27 +476,27 @@ export function StickerModal({
               {FINISH_OPTIONS.find((o) => o.value === finish)?.hint}
             </p>
 
-            {selectedFile && (
-              <div className="space-y-2 pt-1">
-                <label className="flex items-center justify-between text-xs text-stone-700 dark:text-stone-300 cursor-pointer">
-                  <span>Remove white background automatically</span>
-                  <input
-                    type="checkbox"
-                    checked={removeWhiteBg}
-                    onChange={(e) => void handleToggleKnockout(e.target.checked)}
-                    className="h-4 w-4 accent-stone-900 dark:accent-stone-100"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs text-stone-700 dark:text-stone-300 cursor-pointer">
-                  <span>Save to my sticker tray for reuse</span>
-                  <input
-                    type="checkbox"
-                    checked={saveToTray}
-                    onChange={(e) => setSaveToTray(e.target.checked)}
-                    className="h-4 w-4 accent-stone-900 dark:accent-stone-100"
-                  />
-                </label>
-              </div>
+            {selectedFile && !aiApplied && (
+              <label className="flex items-center justify-between pt-1 text-xs text-stone-700 dark:text-stone-300 cursor-pointer">
+                <span>Quick white background removal (for doodles & scans)</span>
+                <input
+                  type="checkbox"
+                  checked={removeWhiteBg}
+                  onChange={(e) => void handleToggleKnockout(e.target.checked)}
+                  className="h-4 w-4 accent-stone-900 dark:accent-stone-100"
+                />
+              </label>
+            )}
+            {(selectedFile || aiApplied) && (
+              <label className="flex items-center justify-between text-xs text-stone-700 dark:text-stone-300 cursor-pointer">
+                <span>Save to my sticker tray for reuse</span>
+                <input
+                  type="checkbox"
+                  checked={saveToTray}
+                  onChange={(e) => setSaveToTray(e.target.checked)}
+                  className="h-4 w-4 accent-stone-900 dark:accent-stone-100"
+                />
+              </label>
             )}
           </div>
 
@@ -370,7 +515,10 @@ export function StickerModal({
                         type="button"
                         onClick={() => {
                           setSelectedFile(null);
+                          setOriginalUrl(url);
                           setPreviewUrl(url);
+                          setAiApplied(false);
+                          setAiStatus(null);
                         }}
                         className={`flex aspect-square w-full items-center justify-center rounded-lg border p-1.5 transition-colors cursor-pointer ${
                           isPicked
@@ -416,7 +564,7 @@ export function StickerModal({
           </button>
           <button
             type="button"
-            disabled={!previewUrl || isProcessing}
+            disabled={!previewUrl || busy}
             onClick={handlePlace}
             className="rounded-full bg-stone-900 px-5 py-2 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-800 disabled:opacity-40 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-white cursor-pointer"
           >

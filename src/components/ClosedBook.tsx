@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, RotateCcw } from 'lucide-react';
 import type { BookSettings, StickerItem } from '../types/sketchbook';
-import { COVER_LEATHER_TEXTURE } from '../data/seedSketchbook';
-import { getRibbonHex } from '../utils/bookMath';
+import { COVER_LEATHER_TEXTURE, CREAM_PAPER_TEXTURE } from '../data/seedSketchbook';
+import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
 import { StickerLayer } from './StickerLayer';
 
 interface ClosedBookProps {
@@ -15,6 +16,9 @@ interface ClosedBookProps {
   onOpen: () => void;
 }
 
+const MAX_RX = 48;
+const MIN_RX = -48;
+
 export function ClosedBook({
   settings,
   pageCount,
@@ -25,25 +29,117 @@ export function ClosedBook({
   onDeleteCoverSticker,
   onOpen,
 }: ClosedBookProps) {
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, lightX: 35, lightY: 28, hovered: false });
   const ribbon = getRibbonHex(settings.ribbonColor);
+  const paperBg = getPaperBaseBg(settings.paperTone);
 
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width;
-    const y = (e.clientY - rect.top) / rect.height;
-    setTilt({
-      rx: (0.5 - y) * 11,
-      ry: (x - 0.5) * 14,
-      lightX: x * 100,
-      lightY: y * 100,
-      hovered: true,
+  // Full 3D orbit angles (drag with finger on phone or mouse on laptop!)
+  const [orbit, setOrbit] = useState({ rx: 6, ry: -10 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [light, setLight] = useState({ x: 32, y: 26 });
+  const [coverSwung, setCoverSwung] = useState(false);
+
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startRx: number;
+    startRy: number;
+    moved: boolean;
+  } | null>(null);
+
+  // Kick off the real 3D hinged front-cover swing whenever parent sets isOpening=true
+  useEffect(() => {
+    if (!isOpening) {
+      setCoverSwung(false);
+      return;
+    }
+    setOrbit({ rx: 4, ry: 0 });
+    const frame = requestAnimationFrame(() => {
+      requestAnimationFrame(() => setCoverSwung(true));
     });
-  }, []);
+    return () => cancelAnimationFrame(frame);
+  }, [isOpening]);
 
-  const handleMouseLeave = useCallback(() => {
-    setTilt({ rx: 0, ry: 0, lightX: 35, lightY: 28, hovered: false });
-  }, []);
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isOpening) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      dragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startRx: orbit.rx,
+        startRy: orbit.ry,
+        moved: false,
+      };
+      setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+    },
+    [isOpening, orbit.rx, orbit.ry]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      setLight({
+        x: Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)),
+        y: Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)),
+      });
+
+      const d = dragRef.current;
+      if (!d || d.pointerId !== e.pointerId) return;
+
+      const dx = e.clientX - d.startX;
+      const dy = e.clientY - d.startY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        d.moved = true;
+      }
+      if (!d.moved) return;
+
+      const nextRy = d.startRy + dx * 0.55;
+      const nextRx = Math.max(MIN_RX, Math.min(MAX_RX, d.startRx - dy * 0.42));
+      setOrbit({ rx: nextRx, ry: nextRy });
+    },
+    []
+  );
+
+  const handlePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const d = dragRef.current;
+      if (!d || d.pointerId !== e.pointerId) return;
+      dragRef.current = null;
+      setIsDragging(false);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      // Quick tap / click (not a 3D drag) opens the front cover smoothly if facing front
+      if (!d.moved) {
+        if (selectedStickerId) {
+          onSelectSticker(null);
+          return;
+        }
+        const normalized = ((orbit.ry % 360) + 360) % 360;
+        const showingBack = normalized > 95 && normalized < 265;
+        if (showingBack) {
+          setOrbit({ rx: 6, ry: -10 });
+        } else {
+          onOpen();
+        }
+      }
+    },
+    [onOpen, onSelectSticker, orbit.ry, selectedStickerId]
+  );
+
+  const normalizedYaw = ((orbit.ry % 360) + 360) % 360;
+  const isShowingBack = normalizedYaw > 90 && normalizedYaw < 270;
 
   const foilClass =
     settings.foilStyle === 'gold'
@@ -52,110 +148,191 @@ export function ClosedBook({
       ? 'debossed-silver'
       : 'debossed-blind';
 
-  // Physical book thickness scales subtly with page count (real feel)
-  const thicknessPx = Math.min(20, Math.max(12, Math.round(11 + pageCount * 0.6)));
+  const thicknessPx = Math.min(26, Math.max(18, Math.round(16 + pageCount * 0.7)));
+  const halfDepth = thicknessPx / 2;
 
   return (
-    <div className="relative flex flex-col items-center justify-center">
-      {/* Studio floor shadow floating directly beneath the closed sketchbook */}
+    <div className="relative flex w-full flex-col items-center justify-center px-4">
+      {/* Grounded ambient studio shadow floating below the 3D book */}
       <div
-        className={`pointer-events-none absolute -bottom-10 h-10 w-[82%] rounded-[100%] bg-stone-950/35 blur-2xl transition-all duration-500 dark:bg-black/75 ${
-          tilt.hovered || isOpening ? 'opacity-50 scale-[0.98]' : 'animate-shadow-breathe'
+        aria-hidden="true"
+        className={`pointer-events-none absolute bottom-16 h-10 w-[68%] max-w-[340px] rounded-[100%] bg-stone-950/35 blur-2xl transition-all duration-500 dark:bg-black/75 ${
+          isDragging || isOpening ? 'opacity-45' : 'animate-shadow-breathe'
         }`}
-        style={{
-          transform: isOpening
-            ? 'scale(1.15) translateY(8px)'
-            : `translateX(${-tilt.ry * 1.1}px) translateY(${tilt.rx * 0.4}px)`,
-        }}
       />
 
-      {/* Interactive 3D Floating Container */}
+      {/* Interactive 3D Orbitable Stage */}
       <div
-        className={`book-stage relative cursor-pointer ${
-          tilt.hovered || isOpening ? '' : 'animate-book-float'
-        }`}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
-        onClick={() => {
-          if (selectedStickerId) {
-            onSelectSticker(null);
-            return;
-          }
-          onOpen();
-        }}
-        role="button"
-        tabIndex={0}
-        aria-label={`Open ${settings.title}`}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpen();
-          }
-        }}
+        className={`book-stage relative select-none ${
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        } ${isDragging || isOpening ? '' : 'animate-book-float'}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        role="region"
+        aria-label={`${settings.title} 3D sketchbook. Drag to rotate, tap to open.`}
         style={{
-          width: 'min(410px, 80vw, calc(64dvh / 1.414))',
+          width: 'min(370px, 76vw, calc(58dvh / 1.414))',
           aspectRatio: '1 / 1.414',
-          touchAction: 'manipulation',
+          touchAction: 'none',
         }}
       >
+        {/* Inner 3D Solid Book Assembly */}
         <div
-          className="preserve-3d relative h-full w-full transition-transform ease-out gpu-layer"
+          className="preserve-3d gpu-layer relative h-full w-full"
           style={{
-            transitionDuration: isOpening ? '460ms' : tilt.hovered ? '120ms' : '460ms',
+            transition: isDragging
+              ? 'none'
+              : isOpening
+              ? 'transform 640ms cubic-bezier(0.22, 1, 0.36, 1)'
+              : 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1)',
             transform: isOpening
-              ? 'rotateY(-28deg) rotateX(4deg) translateX(14%) scale(1.04)'
-              : `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateZ(0px)`,
+              ? typeof window !== 'undefined' && window.innerWidth < 640
+                ? 'translateX(50%) scale(0.62) rotateX(4deg) rotateY(0deg)'
+                : 'translateX(36%) scale(0.92) rotateX(4deg) rotateY(0deg)'
+              : `rotateX(${orbit.rx.toFixed(2)}deg) rotateY(${orbit.ry.toFixed(2)}deg)`,
           }}
         >
-          {/* Back black leather cover board peeking behind paper block */}
+          {/* ================= BACK BLACK LEATHER COVER ================= */}
           <div
-            className="absolute inset-0 rounded-l-[5px] rounded-r-[7px]"
+            className="backface-hidden preserve-3d absolute inset-0 overflow-hidden rounded-l-[7px] rounded-r-[4px]"
             style={{
-              backgroundColor: '#0e0e0d',
-              transform: `translateZ(${-thicknessPx}px) translateX(2px) translateY(2px)`,
-              boxShadow: '0 24px 55px -16px rgba(0, 0, 0, 0.55)',
+              backgroundColor: '#111110',
+              transform: `rotateY(180deg) translateZ(${halfDepth}px)`,
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.12), inset 0 -2px 4px rgba(0,0,0,0.75)',
             }}
-          />
+          >
+            <img
+              src={COVER_LEATHER_TEXTURE}
+              alt="Back leather sketchbook cover"
+              referrerPolicy="no-referrer"
+              decoding="async"
+              draggable={false}
+              className="pointer-events-none h-full w-full object-cover brightness-[0.78] contrast-[1.12]"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(circle at 40% 30%, rgba(255,252,245,0.08), rgba(0,0,0,0.4) 85%)',
+              }}
+            />
+            {/* Hinge groove on right side (back of spine) */}
+            <div
+              aria-hidden="true"
+              className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 right-[14px] w-[7px] opacity-80"
+            />
+            {/* Blind-debossed back colophon seal */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-[10%] flex flex-col items-center gap-1 text-center">
+              <div className={`font-serif text-xs tracking-[0.22em] uppercase ${foilClass} opacity-65`}>
+                {settings.title}
+              </div>
+              <div className={`font-mono text-[9.5px] tracking-[0.14em] tabular-nums ${foilClass} opacity-50`}>
+                ISO A5 · 148 × 210 MM · 200 GSM
+              </div>
+            </div>
+          </div>
 
-          {/* Right edge cream cotton paper block thickness */}
+          {/* ================= CREAM PAPER BLOCK INTERIOR (REVEALED AS COVER SWINGS OPEN!) ================= */}
           <div
-            className="paper-edge-vertical absolute top-[5px] bottom-[5px] right-0 origin-right"
+            className="absolute inset-y-[3px] left-[4px] right-[3px] overflow-hidden rounded-r-[2px]"
+            style={{
+              backgroundColor: paperBg,
+              transform: `translateZ(${halfDepth - 1}px)`,
+              boxShadow: 'inset 8px 0 18px -6px rgba(0,0,0,0.28)',
+            }}
+          >
+            <img
+              src={CREAM_PAPER_TEXTURE}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              decoding="async"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 mix-blend-multiply"
+            />
+            <div className="relative z-10 flex h-full w-full flex-col items-center justify-between px-[12%] py-[16%] text-center">
+              <div className="font-mono text-[10px] tracking-[0.1em] text-stone-400 tabular-nums">
+                {settings.year}
+              </div>
+              <div className="space-y-3">
+                <p className="font-serif text-[10px] uppercase tracking-[0.22em] text-stone-500">
+                  {settings.owner}
+                </p>
+                <h2 className="font-serif text-2xl font-medium text-stone-900">
+                  {settings.title}
+                </h2>
+                <div className="mx-auto h-px w-8 bg-stone-400/50" />
+                <p className="font-serif text-xs italic text-stone-500">
+                  {settings.subtitle}
+                </p>
+              </div>
+              <div className="font-mono text-[9.5px] text-stone-400">
+                200gsm Cold-Pressed Cotton Rag
+              </div>
+            </div>
+          </div>
+
+          {/* ================= RIGHT FORE-EDGE CREAM PAPER BLOCK ================= */}
+          <div
+            className="paper-edge-vertical absolute top-[4px] bottom-[4px] right-0"
             style={{
               width: `${thicknessPx}px`,
-              transform: 'rotateY(90deg) translateZ(-2px)',
+              transform: `translateX(${halfDepth}px) rotateY(90deg)`,
               boxShadow: 'inset 2px 0 6px rgba(0,0,0,0.18), inset -2px 0 5px rgba(0,0,0,0.1)',
             }}
           />
 
-          {/* Bottom edge cream cotton paper block thickness */}
+          {/* ================= BOTTOM CREAM PAPER BLOCK ================= */}
           <div
-            className="paper-edge-horizontal absolute left-[6px] right-[5px] bottom-0 origin-bottom"
+            className="paper-edge-horizontal absolute left-[6px] right-[4px] bottom-0"
             style={{
               height: `${thicknessPx}px`,
-              transform: 'rotateX(-90deg) translateZ(-2px)',
+              transform: `translateY(${halfDepth}px) rotateX(-90deg)`,
               boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.22)',
             }}
           />
 
-          {/* Top edge subtle paper block lip */}
+          {/* ================= TOP CREAM PAPER BLOCK ================= */}
           <div
-            className="paper-edge-horizontal absolute left-[6px] right-[5px] top-0 origin-top"
+            className="paper-edge-horizontal absolute left-[6px] right-[4px] top-0"
             style={{
               height: `${thicknessPx}px`,
-              transform: 'rotateX(90deg) translateZ(-2px)',
+              transform: `translateY(${-halfDepth}px) rotateX(90deg)`,
               boxShadow: 'inset 0 -2px 5px rgba(0,0,0,0.22)',
             }}
           />
 
-          {/* Woven Silk Ribbon Bookmark hanging cleanly from between the pages */}
+          {/* ================= LEFT ROUNDED LEATHER SPINE ================= */}
           <div
-            className="pointer-events-none absolute -bottom-[54px] left-[48%] z-10 w-[13px] origin-top animate-ribbon-sway"
+            className="absolute top-0 bottom-0 left-0 flex flex-col items-center justify-between py-[16%]"
             style={{
-              height: '62px',
-              transform: `translateZ(${-Math.round(thicknessPx / 2)}px)`,
+              width: `${thicknessPx + 1}px`,
+              backgroundColor: '#10100f',
+              backgroundImage: `url(${COVER_LEATHER_TEXTURE})`,
+              backgroundSize: '200px auto',
+              transform: `translateX(${-halfDepth}px) rotateY(-90deg)`,
+              boxShadow: 'inset 0 0 14px rgba(0,0,0,0.86)',
             }}
           >
-            {/* Subtle contact shadow cast beneath ribbon */}
+            {/* Subtle raised bookbinder spine bands */}
+            <div className="h-[2px] w-full bg-white/8 shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+            <div className="h-[2px] w-full bg-white/8 shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+            <div className="h-[2px] w-full bg-white/8 shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+            <div className="h-[2px] w-full bg-white/8 shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+          </div>
+
+          {/* ================= HANGING SILK RIBBON BOOKMARK ================= */}
+          <div
+            className="pointer-events-none absolute -bottom-[52px] left-[48%] z-10 w-[13px] origin-top animate-ribbon-sway"
+            style={{
+              height: '60px',
+              transform: 'translateZ(0px)',
+            }}
+          >
             <div
               className="absolute inset-0 translate-x-[2px] translate-y-[2px] opacity-35 blur-[2px]"
               style={{
@@ -163,7 +340,6 @@ export function ClosedBook({
                 clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%)',
               }}
             />
-            {/* Actual woven silk ribbon */}
             <div
               className="relative h-full w-full"
               style={{
@@ -172,7 +348,6 @@ export function ClosedBook({
                 boxShadow: 'inset 0 8px 8px -4px rgba(0,0,0,0.5)',
               }}
             >
-              {/* Subtle woven fabric rib lines */}
               <div
                 className="h-full w-full opacity-20"
                 style={{
@@ -183,143 +358,148 @@ export function ClosedBook({
             </div>
           </div>
 
-          {/* Left rounded leather spine */}
+          {/* ================= HINGED FRONT BLACK LEATHER COVER (SWINGS OPEN IN 3D!) ================= */}
           <div
-            className="absolute top-0 bottom-0 left-0 origin-left rounded-l-[5px]"
+            className="preserve-3d absolute inset-0 origin-left"
             style={{
-              backgroundColor: '#10100f',
-              backgroundImage: `url(${COVER_LEATHER_TEXTURE})`,
-              backgroundSize: '260px auto',
-              transform: `rotateY(-90deg) translateX(${-Math.round(thicknessPx / 2)}px)`,
-              width: `${thicknessPx + 2}px`,
-              boxShadow: 'inset 0 0 14px rgba(0,0,0,0.85)',
-            }}
-          />
-
-          {/* Front Black Pebbled Leather Cover Board */}
-          <div
-            className="relative h-full w-full overflow-hidden rounded-l-[4px] rounded-r-[7px]"
-            style={{
-              backgroundColor: '#131312',
-              boxShadow: `
-                inset 0 1px 0 rgba(255, 255, 255, 0.14),
-                inset -2px 0 3px rgba(0, 0, 0, 0.65),
-                inset 0 -2px 4px rgba(0, 0, 0, 0.7),
-                0 22px 44px -18px rgba(0, 0, 0, 0.55)
-              `,
-              transform: 'translateZ(0px)',
+              transform: `translateZ(${halfDepth}px) rotateY(${coverSwung ? -162 : 0}deg)`,
+              transition: isOpening
+                ? 'transform 640ms cubic-bezier(0.28, 0.08, 0.22, 1)'
+                : 'none',
             }}
           >
-            {/* Genuine generated full-grain pebbled black leather texture */}
-            <img
-              src={COVER_LEATHER_TEXTURE}
-              alt="Black pebbled leather sketchbook cover"
-              referrerPolicy="no-referrer"
-              decoding="async"
-              draggable={false}
-              className="pointer-events-none h-full w-full object-cover brightness-[0.82] contrast-[1.12]"
-            />
-
-            {/* Dynamic studio light sheen tracking cursor tilt */}
+            {/* Outer Front Leather Face */}
             <div
-              className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+              className="backface-hidden relative h-full w-full overflow-hidden rounded-l-[4px] rounded-r-[7px]"
               style={{
-                background: `radial-gradient(circle at ${tilt.lightX}% ${tilt.lightY}%, rgba(255, 252, 244, 0.14) 0%, rgba(255, 255, 255, 0.03) 34%, rgba(0, 0, 0, 0.36) 86%)`,
+                backgroundColor: '#131312',
+                boxShadow: `
+                  inset 0 1px 0 rgba(255, 255, 255, 0.14),
+                  inset -2px 0 3px rgba(0, 0, 0, 0.65),
+                  inset 0 -2px 4px rgba(0, 0, 0, 0.7)
+                `,
               }}
-            />
-
-            {/* Classic French-groove spine hinge indentation */}
-            <div
-              className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 left-[14px] w-[7px] opacity-85"
-            />
-            <div
-              className="pointer-events-none absolute top-0 bottom-0 left-0 w-[14px]"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(0,0,0,0.52) 0%, rgba(255,255,255,0.06) 55%, rgba(0,0,0,0.25) 100%)',
-              }}
-            />
-
-            {/* Subtle rounded board bevel edge highlights */}
-            <div
-              className="pointer-events-none absolute inset-[2px] rounded-l-[3px] rounded-r-[6px]"
-              style={{
-                boxShadow:
-                  'inset 0 1px 0 rgba(255,255,255,0.08), inset -1px -1px 0 rgba(0,0,0,0.65)',
-              }}
-            />
-
-            {/* Blind-debossed inner hairline border */}
-            <div
-              className="pointer-events-none absolute inset-y-[26px] left-[36px] right-[26px] rounded-[2px]"
-              style={{
-                border:
-                  settings.foilStyle === 'gold'
-                    ? '1px solid rgba(201, 174, 120, 0.28)'
-                    : settings.foilStyle === 'silver'
-                    ? '1px solid rgba(200, 197, 190, 0.24)'
-                    : '1px solid rgba(0, 0, 0, 0.55)',
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 0 rgba(255,255,255,0.04)',
-              }}
-            />
-
-            {/* Subtle Debossed Cover Typography */}
-            <div className="pointer-events-none absolute inset-y-0 left-[38px] right-[28px] flex flex-col items-center justify-between py-[18%] text-center">
-              <div className={`font-serif text-[11px] tracking-[0.26em] uppercase ${foilClass} opacity-80`}>
-                {settings.owner}
+            >
+              <img
+                src={COVER_LEATHER_TEXTURE}
+                alt="Black pebbled leather sketchbook cover"
+                referrerPolicy="no-referrer"
+                decoding="async"
+                draggable={false}
+                className="pointer-events-none h-full w-full object-cover brightness-[0.82] contrast-[1.12]"
+              />
+              {/* Specular light sheen */}
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: `radial-gradient(circle at ${light.x}% ${light.y}%, rgba(255,252,244,0.14) 0%, rgba(255,255,255,0.03) 34%, rgba(0,0,0,0.36) 86%)`,
+                }}
+              />
+              {/* Spine hinge groove */}
+              <div className="leather-spine-groove pointer-events-none absolute top-0 bottom-0 left-[14px] w-[7px] opacity-85" />
+              {/* Subtle debossed border */}
+              <div
+                className="pointer-events-none absolute inset-y-[24px] left-[34px] right-[24px] rounded-[2px]"
+                style={{
+                  border:
+                    settings.foilStyle === 'gold'
+                      ? '1px solid rgba(201, 174, 120, 0.28)'
+                      : settings.foilStyle === 'silver'
+                      ? '1px solid rgba(200, 197, 190, 0.24)'
+                      : '1px solid rgba(0, 0, 0, 0.55)',
+                  boxShadow:
+                    'inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 0 rgba(255,255,255,0.04)',
+                }}
+              />
+              {/* Debossed cover text */}
+              <div className="pointer-events-none absolute inset-y-0 left-[36px] right-[26px] flex flex-col items-center justify-between py-[18%] text-center">
+                <div className={`font-serif text-[11px] tracking-[0.26em] uppercase ${foilClass} opacity-80`}>
+                  {settings.owner}
+                </div>
+                <div className="flex flex-col items-center gap-3">
+                  <h1 className={`font-serif text-[clamp(1.6rem,2.6vw,2.15rem)] font-medium tracking-[0.04em] leading-tight ${foilClass}`}>
+                    {settings.title}
+                  </h1>
+                  <div
+                    className="h-[1px] w-8 opacity-40"
+                    style={{
+                      backgroundColor:
+                        settings.foilStyle === 'gold'
+                          ? '#c9ae78'
+                          : settings.foilStyle === 'silver'
+                          ? '#c8c5be'
+                          : '#000',
+                    }}
+                  />
+                  {settings.subtitle && (
+                    <p className={`font-serif text-sm italic tracking-[0.08em] ${foilClass} opacity-85`}>
+                      {settings.subtitle}
+                    </p>
+                  )}
+                </div>
+                <div className={`font-mono text-[10px] tracking-[0.18em] tabular-nums ${foilClass} opacity-75`}>
+                  A5 · {settings.year}
+                </div>
               </div>
 
-              <div className="flex flex-col items-center gap-3">
-                <h1 className={`font-serif text-[clamp(1.65rem,2.7vw,2.2rem)] font-medium tracking-[0.04em] leading-tight ${foilClass}`}>
-                  {settings.title}
-                </h1>
-                <div
-                  className="h-[1px] w-8 opacity-40"
-                  style={{
-                    backgroundColor:
-                      settings.foilStyle === 'gold'
-                        ? '#c9ae78'
-                        : settings.foilStyle === 'silver'
-                        ? '#c8c5be'
-                        : '#000',
-                    boxShadow: '0 1px 0 rgba(255,255,255,0.08)',
-                  }}
-                />
-                {settings.subtitle && (
-                  <p className={`font-serif text-sm italic tracking-[0.08em] ${foilClass} opacity-85`}>
-                    {settings.subtitle}
-                  </p>
-                )}
-              </div>
-
-              <div className={`font-mono text-[10px] tracking-[0.18em] tabular-nums ${foilClass} opacity-75`}>
-                A5 · {settings.year}
-              </div>
+              {/* Custom stickers mounted on the black leather cover */}
+              <StickerLayer
+                stickers={settings.coverStickers || []}
+                interactive={!isOpening}
+                selectedStickerId={selectedStickerId}
+                onSelectSticker={onSelectSticker}
+                onUpdateSticker={onUpdateCoverSticker}
+                onDeleteSticker={onDeleteCoverSticker}
+              />
             </div>
 
-            {/* User-placed custom stickers on the black leather cover */}
-            <StickerLayer
-              stickers={settings.coverStickers || []}
-              interactive={!isOpening}
-              selectedStickerId={selectedStickerId}
-              onSelectSticker={onSelectSticker}
-              onUpdateSticker={onUpdateCoverSticker}
-              onDeleteSticker={onDeleteCoverSticker}
-            />
+            {/* Inside Black Pastedown Endpaper (visible as cover swings open!) */}
+            <div
+              className="backface-hidden absolute inset-0 overflow-hidden rounded-l-[7px] rounded-r-[4px]"
+              style={{
+                backgroundColor: '#1b1a18',
+                transform: 'rotateY(180deg)',
+                boxShadow: 'inset -12px 0 24px -8px rgba(0,0,0,0.6)',
+              }}
+            >
+              <div className="flex h-full w-full flex-col justify-end p-8 text-stone-500/70">
+                <div className="font-serif text-sm">{settings.title}</div>
+                <div className="font-mono text-[9.5px] tracking-[0.08em] text-stone-500/50">
+                  148 × 210 mm · Sewn Linen Binding
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Quiet, unboxed interaction hint below floating ribbon */}
-      <button
-        type="button"
-        onClick={onOpen}
-        className="mt-20 flex items-center gap-2 text-xs tracking-[0.04em] text-stone-500 transition-colors hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-500/40 rounded px-2 py-1"
-      >
-        <span>Click cover to open</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono tabular-nums">{pageCount} {pageCount === 1 ? 'page' : 'pages'}</span>
-      </button>
+      {/* Minimal Orbit & Open Controls below the floating book */}
+      <div className="mt-16 flex flex-wrap items-center justify-center gap-2 text-xs text-stone-600 dark:text-stone-400">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-stone-900 px-4 py-1.5 font-medium text-stone-50 shadow-sm transition-colors hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-white whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <BookOpen className="h-3.5 w-3.5" strokeWidth={1.8} />
+          <span>Open Book</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setOrbit(isShowingBack ? { rx: 6, ry: -10 } : { rx: 6, ry: 180 })
+          }
+          className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-stone-900/15 bg-white/60 px-3.5 py-1.5 font-medium text-stone-700 backdrop-blur-sm transition-colors hover:border-stone-900/35 hover:text-stone-950 dark:border-white/15 dark:bg-white/5 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+          <span>{isShowingBack ? 'Front Cover' : 'Back Cover'}</span>
+        </button>
+
+        <span className="hidden sm:inline text-stone-400/70" aria-hidden="true">·</span>
+        <span className="text-[11px] text-stone-500 dark:text-stone-400 whitespace-nowrap shrink-0">
+          Drag to rotate in 3D · <span className="font-mono tabular-nums">{pageCount}</span> pages
+        </span>
+      </div>
     </div>
   );
 }

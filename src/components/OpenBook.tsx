@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Bookmark, ChevronLeft, ChevronRight, Plus, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BookSettings, BookSpread, SketchPage, StickerItem } from '../types/sketchbook';
 import { COVER_LEATHER_TEXTURE } from '../data/seedSketchbook';
 import { getPaperBaseBg, getRibbonHex } from '../utils/bookMath';
@@ -37,11 +37,11 @@ interface FlipState {
   completing: boolean;
 }
 
-const SWIFT_FLIP_MS = 380;
-const SNAP_BACK_MS = 230;
-const DRAG_THRESHOLD_PX = 8;
-const COMPLETE_PROGRESS = 0.22;
-const FLICK_VELOCITY_PX_MS = 0.34;
+const SWIFT_FLIP_MS = 360;
+const SNAP_BACK_MS = 220;
+const DRAG_THRESHOLD_PX = 7;
+const COMPLETE_PROGRESS = 0.2;
+const FLICK_VELOCITY_PX_MS = 0.3;
 
 export function OpenBook({
   settings,
@@ -64,10 +64,12 @@ export function OpenBook({
   onUpdatePageSticker,
   onDeletePageSticker,
 }: OpenBookProps) {
-  // Responsive reader mode: crisp single-page portrait reader on phones (<768px), full double spread on tablet/laptop
+  // Default to full open sketchbook spread on ALL screens (phones can toggle Zoom Page anytime!)
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false
   );
+  const [mobileZoomed, setMobileZoomed] = useState(false);
+  const showSinglePage = isMobile && mobileZoomed;
   const [mobilePageIndex, setMobilePageIndex] = useState<number>(() => {
     const spread = spreads[currentSpreadIndex];
     const num = spread?.rightPageNumber ?? spread?.leftPageNumber ?? 1;
@@ -107,10 +109,10 @@ export function OpenBook({
   }, [mobilePageIndex, pages.length]);
 
   // Unified logical index and count
-  const activeIndex = isMobile
+  const activeIndex = showSinglePage
     ? Math.max(0, Math.min(pages.length - 1, mobilePageIndex))
     : Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex));
-  const totalItems = isMobile ? pages.length : spreads.length;
+  const totalItems = showSinglePage ? pages.length : spreads.length;
 
   const [flip, setFlip] = useState<FlipState | null>(null);
   const flipTimerRef = useRef<number | null>(null);
@@ -138,7 +140,7 @@ export function OpenBook({
 
   const currentSpread = spreads[Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex))];
   const bookmarkPageIndex = settings.bookmarkPageIndex;
-  const isBookmarkedHere = isMobile
+  const isBookmarkedHere = showSinglePage
     ? bookmarkPageIndex === activeIndex
     : bookmarkSpreadIndex === activeIndex;
 
@@ -151,7 +153,7 @@ export function OpenBook({
       if (s.leftPage?.imageUrl) urls.add(s.leftPage.imageUrl);
       if (s.rightPage?.imageUrl) urls.add(s.rightPage.imageUrl);
     };
-    if (isMobile) {
+    if (showSinglePage) {
       [activeIndex - 1, activeIndex, activeIndex + 1, activeIndex + 2].forEach((i) => {
         const u = pages[i]?.imageUrl;
         if (u) urls.add(u);
@@ -166,7 +168,7 @@ export function OpenBook({
       img.decoding = 'async';
       img.src = src;
     });
-  }, [activeIndex, currentSpreadIndex, isMobile, pages, spreads]);
+  }, [activeIndex, currentSpreadIndex, showSinglePage, pages, spreads]);
 
   useEffect(() => {
     return () => {
@@ -177,7 +179,7 @@ export function OpenBook({
 
   const commitIndex = useCallback(
     (toIdx: number) => {
-      if (isMobile) {
+      if (showSinglePage) {
         setMobilePageIndex(toIdx);
         // Keep spread index synced softly
         const spreadIdx = spreads.findIndex(
@@ -190,7 +192,7 @@ export function OpenBook({
         onChangeSpread(toIdx);
       }
     },
-    [currentSpreadIndex, isMobile, onChangeSpread, spreads]
+    [currentSpreadIndex, showSinglePage, onChangeSpread, spreads]
   );
 
   // Apply GPU-composited transform directly to active leaf DOM refs during drag (zero React churn!)
@@ -199,26 +201,26 @@ export function OpenBook({
       const p = Math.max(0, Math.min(1, progress));
       const leaf = leafRef.current;
       if (leaf) {
-        const angle = isMobile
+        const angle = showSinglePage
           ? direction === 'next'
             ? -p * 180
             : -(1 - p) * 180
           : direction === 'next'
           ? -p * 180
           : p * 180;
-        const lift = Math.sin(p * Math.PI) * 14;
+        const lift = Math.sin(p * Math.PI) * 16;
         leaf.style.transform = `translate3d(0, 0, ${lift.toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
       }
       const underShadow = underShadowRef.current;
       if (underShadow) {
-        underShadow.style.opacity = (Math.sin(p * Math.PI) * 0.32).toFixed(3);
+        underShadow.style.opacity = (Math.sin(p * Math.PI) * 0.34).toFixed(3);
       }
       const sheen = leafSheenRef.current;
       if (sheen) {
-        sheen.style.opacity = (Math.sin(p * Math.PI) * 0.48).toFixed(3);
+        sheen.style.opacity = (Math.sin(p * Math.PI) * 0.5).toFixed(3);
       }
     },
-    [isMobile]
+    [showSinglePage]
   );
 
   // Swift programmed flip (buttons, edge taps, keyboard arrows)
@@ -370,7 +372,7 @@ export function OpenBook({
       if (!d.lockedDirection) return;
 
       // Full page width for mobile single-page drag; half spread width for double-spread drag
-      const dragSpan = isMobile ? d.width * 0.85 : d.width * 0.56;
+      const dragSpan = showSinglePage ? d.width * 0.85 : d.width * 0.56;
       const raw = d.lockedDirection === 'next' ? -dx / dragSpan : dx / dragSpan;
       const progress = Math.max(0, Math.min(0.995, raw));
 
@@ -383,7 +385,7 @@ export function OpenBook({
         applyLeafTransform(d.lockedDirection!, progress);
       });
     },
-    [activeIndex, applyLeafTransform, isMobile, totalItems]
+    [activeIndex, applyLeafTransform, showSinglePage, totalItems]
   );
 
   const handlePointerEnd = useCallback(
@@ -453,35 +455,35 @@ export function OpenBook({
   const rightStackPx = Math.max(2, Math.round(2 + (1 - progressRatio) * 10));
 
   const footerLabel = useMemo(() => {
-    if (isMobile) {
+    if (showSinglePage) {
       return `p. ${activeIndex + 1} · ${activeIndex + 1} / ${pages.length}`;
     }
     return `${formatSpreadLabel(currentSpread)} · ${activeIndex + 1} / ${spreads.length}`;
-  }, [activeIndex, currentSpread, isMobile, pages.length, spreads.length]);
+  }, [activeIndex, currentSpread, showSinglePage, pages.length, spreads.length]);
 
   // Compute pages/spreads displayed during idle vs active drag/flip
-  const fromSpread = flip && !isMobile ? spreads[flip.fromIndex] : currentSpread;
-  const toSpread = flip && !isMobile ? spreads[flip.toIndex] : currentSpread;
+  const fromSpread = flip && !showSinglePage ? spreads[flip.fromIndex] : currentSpread;
+  const toSpread = flip && !showSinglePage ? spreads[flip.toIndex] : currentSpread;
 
-  const baseLeftSpread = flip && !isMobile
+  const baseLeftSpread = flip && !showSinglePage
     ? flip.direction === 'next'
       ? fromSpread
       : toSpread
     : currentSpread;
-  const baseRightSpread = flip && !isMobile
+  const baseRightSpread = flip && !showSinglePage
     ? flip.direction === 'next'
       ? toSpread
       : fromSpread
     : currentSpread;
 
-  const mobileFromPage = flip && isMobile ? pages[flip.fromIndex] : pages[activeIndex];
-  const mobileToPage = flip && isMobile ? pages[flip.toIndex] : pages[activeIndex];
-  const mobileUnderPage = flip && isMobile
+  const mobileFromPage = flip && showSinglePage ? pages[flip.fromIndex] : pages[activeIndex];
+  const mobileToPage = flip && showSinglePage ? pages[flip.toIndex] : pages[activeIndex];
+  const mobileUnderPage = flip && showSinglePage
     ? flip.direction === 'next'
       ? mobileToPage
       : mobileFromPage
     : pages[activeIndex];
-  const mobileUnderNum = flip && isMobile
+  const mobileUnderNum = flip && showSinglePage
     ? flip.direction === 'next'
       ? flip.toIndex + 1
       : flip.fromIndex + 1
@@ -506,14 +508,14 @@ export function OpenBook({
         onPointerCancel={handlePointerEnd}
         className="book-stage relative flex cursor-grab select-none items-center justify-center active:cursor-grabbing"
         style={
-          isMobile
+          showSinglePage
             ? {
                 width: 'min(390px, 88vw, calc(66dvh / 1.414))',
                 aspectRatio: '1 / 1.414',
                 touchAction: 'pan-y',
               }
             : {
-                width: 'min(1080px, 92vw, calc(71dvh * 1.414))',
+                width: 'min(1080px, 94vw, calc(71dvh * 1.414))',
                 aspectRatio: '1.414 / 1',
                 touchAction: 'pan-y',
               }
@@ -521,11 +523,11 @@ export function OpenBook({
       >
         {/* Black Pebbled Leather Hardcover Outer Board */}
         <div
-          className="relative h-full w-full rounded-[7px] p-[6px] md:p-[9px]"
+          className="relative h-full w-full rounded-[7px] p-[5px] sm:p-[6px] md:p-[9px]"
           style={{
             backgroundColor: '#111110',
             backgroundImage: `url(${COVER_LEATHER_TEXTURE})`,
-            backgroundSize: isMobile ? '280px auto' : '360px auto',
+            backgroundSize: showSinglePage ? '280px auto' : '360px auto',
             boxShadow: `
               0 28px 60px -18px rgba(0, 0, 0, 0.5),
               0 8px 22px -10px rgba(0, 0, 0, 0.4),
@@ -534,7 +536,7 @@ export function OpenBook({
             `,
           }}
         >
-          {isMobile ? (
+          {showSinglePage ? (
             /* ================= MOBILE PORTRAIT SINGLE-PAGE READER ================= */
             <>
               {/* Right cream stacked paper edge thickness */}
@@ -1001,12 +1003,42 @@ export function OpenBook({
             />
             <span className="hidden sm:inline">{isBookmarkedHere ? 'Bookmarked' : 'Bookmark'}</span>
           </button>
+
+          {/* Mobile Full-Book <-> Zoomed-Page toggle */}
+          {isMobile && (
+            <button
+              type="button"
+              onClick={() => {
+                setFlip(null);
+                setMobileZoomed((z) => !z);
+              }}
+              aria-label={mobileZoomed ? 'Show full double-page sketchbook' : 'Zoom into single page'}
+              title={mobileZoomed ? 'Full Book' : 'Zoom Page'}
+              className="flex min-h-[40px] items-center gap-1 rounded-full border border-stone-900/15 bg-white/70 px-3 py-1.5 text-[11px] font-medium text-stone-800 backdrop-blur-sm dark:border-white/15 dark:bg-white/10 dark:text-stone-100 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {mobileZoomed ? (
+                <>
+                  <ZoomOut className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <span>Full</span>
+                </>
+              ) : (
+                <>
+                  <ZoomIn className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <span>Zoom</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Quiet gesture hint that fades after first flip */}
         {!hasFlippedOnce && (
           <p className="text-[11px] text-stone-400 dark:text-stone-500 transition-opacity duration-300">
-            {isMobile ? 'Swipe with your thumb or tap Next to flip' : 'Drag page, click edge, or press Next to flip'}
+            {isMobile
+              ? mobileZoomed
+                ? 'Swipe page or tap Full to view the whole spread'
+                : 'Swipe to flip · Tap Zoom for a closer single-page view'
+              : 'Drag page, click edge, or press Next to flip'}
           </p>
         )}
       </div>

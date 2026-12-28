@@ -142,7 +142,7 @@ export default function App() {
     openTimerRef.current = window.setTimeout(() => {
       setIsOpeningAnim(false);
       setIsOpen(true);
-    }, 340);
+    }, 620);
   }, [isOpen, isOpeningAnim]);
 
   const handleToggleOpen = useCallback(() => {
