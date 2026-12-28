@@ -1,0 +1,6 @@
+{
+  "name": "Folio — Digital Analog Sketchbook",
+  "description": "A tactile black leather-bound A5 sketchbook floating in your studio. Flip it open, add new pages, and showcase your scanned real-world drawings on textured cotton rag paper.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

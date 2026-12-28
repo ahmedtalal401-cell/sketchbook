@@ -1,0 +1,252 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.safe-px {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0px, env(safe-area-inset-top));
+}
+
+.gpu-layer {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.leaf-active {
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+
+.page-contain {
+  contain: layout paint style;
+}
+
+/* On touch devices keep subtle page corner controls reachable without hover */
+@media (hover: none) and (pointer: coarse) {
+  .page-touch-actions {
+    opacity: 0.92 !important;
+  }
+}
+
+/* Tactile studio surface subtle noise */
+.studio-light {
+  background:
+    radial-gradient(circle at 50% 38%, #f6f4ef 0%, #eae6de 58%, #dcd7cd 100%);
+}
+
+.studio-dark {
+  background:
+    radial-gradient(circle at 50% 38%, #262522 0%, #171614 58%, #0d0d0c 100%);
+}
+
+/* Fine subtle floating motion for the closed sketchbook */
+@keyframes book-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.animate-book-float {
+  animation: book-float 6.4s ease-in-out infinite;
+}
+
+@keyframes shadow-breathe {
+  0%,
+  100% {
+    transform: scale(1) translateY(0px);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(0.95) translateY(4px);
+    opacity: 0.3;
+  }
+}
+
+.animate-shadow-breathe {
+  animation: shadow-breathe 6.4s ease-in-out infinite;
+}
+
+@keyframes ribbon-sway {
+  0%,
+  100% {
+    transform: rotate(-1.2deg);
+  }
+  50% {
+    transform: rotate(1.6deg);
+  }
+}
+
+.animate-ribbon-sway {
+  transform-origin: top center;
+  animation: ribbon-sway 5.6s ease-in-out infinite;
+}
+
+/* Layered paper edge striations mimicking pressed 200gsm sheets */
+.paper-edge-vertical {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #f2ede0 0px,
+      #e6dfd0 1px,
+      #f8f4ea 2px,
+      #dfd7c6 3px
+    );
+}
+
+.paper-edge-horizontal {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      #f2ede0 0px,
+      #e5decb 1px,
+      #f7f3e8 2px,
+      #d8cfbc 3px
+    );
+}
+
+/* Realistic spine groove sheen */
+.leather-spine-groove {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(0, 0, 0, 0.55) 28%,
+    rgba(0, 0, 0, 0.72) 52%,
+    rgba(255, 255, 255, 0.09) 72%,
+    rgba(0, 0, 0, 0.25) 100%
+  );
+}
+
+/* True 3D book perspective & leaf faces */
+.book-stage {
+  perspective: 2600px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Blind debossed cover text realism */
+.debossed-blind {
+  color: rgba(255, 255, 255, 0.16);
+  text-shadow:
+    0px -1px 0px rgba(0, 0, 0, 0.92),
+    0px 1px 0px rgba(255, 255, 255, 0.06);
+}
+
+.debossed-silver {
+  color: #c8c5be;
+  text-shadow:
+    0px -1px 1px rgba(0, 0, 0, 0.8),
+    0px 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.debossed-gold {
+  color: #c9ae78;
+  text-shadow:
+    0px -1px 1px rgba(0, 0, 0, 0.85),
+    0px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* Washi masking tape texture */
+.washi-tape {
+  background: linear-gradient(
+    180deg,
+    rgba(235, 227, 206, 0.78) 0%,
+    rgba(225, 215, 190, 0.68) 100%
+  );
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(1px);
+}
+
+/* Subtle dot-grid paper pattern for blank analog pages */
+.paper-dots {
+  background-image: radial-gradient(rgba(60, 52, 42, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.paper-ruled {
+  background-image: repeating-linear-gradient(
+    180deg,
+    transparent 0px,
+    transparent 27px,
+    rgba(60, 52, 42, 0.11) 28px
+  );
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .animate-book-float,
+  .animate-shadow-breathe,
+  .animate-ribbon-sway {
+    animation: none;
+  }
+
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Clean custom scrollbars inside drawers/modals */
+.subtle-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 102, 0.28);
+  border-radius: 999px;
+}
+
+.subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 102, 0.45);
+}

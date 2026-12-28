@@ -1,0 +1,275 @@
+import { memo, useCallback, useRef } from 'react';
+import { Check, Layers, Minus, Plus, RotateCcw, RotateCw, Trash2 } from 'lucide-react';
+import type { StickerFinish, StickerItem } from '../types/sketchbook';
+
+interface StickerLayerProps {
+  stickers: StickerItem[];
+  interactive?: boolean;
+  selectedStickerId?: string | null;
+  onSelectSticker?: (id: string | null) => void;
+  onUpdateSticker?: (id: string, patch: Partial<StickerItem>) => void;
+  onDeleteSticker?: (id: string) => void;
+}
+
+const FINISH_ORDER: StickerFinish[] = ['diecut', 'raw', 'blend'];
+const FINISH_LABEL: Record<StickerFinish, string> = {
+  diecut: 'Vinyl',
+  raw: 'Clean',
+  blend: 'Stamp',
+};
+
+export const StickerLayer = memo(function StickerLayer({
+  stickers,
+  interactive = true,
+  selectedStickerId = null,
+  onSelectSticker,
+  onUpdateSticker,
+  onDeleteSticker,
+}: StickerLayerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    id: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, sticker: StickerItem) => {
+      if (!interactive) return;
+      e.stopPropagation(); // Never trigger page flip or cover open when touching a sticker
+      onSelectSticker?.(sticker.id);
+
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+
+      dragRef.current = {
+        id: sticker.id,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: sticker.x,
+        origY: sticker.y,
+        width: rect.width,
+        height: rect.height,
+        moved: false,
+      };
+
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+    },
+    [interactive, onSelectSticker]
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const d = dragRef.current;
+      if (!d || d.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+
+      const dx = e.clientX - d.startX;
+      const dy = e.clientY - d.startY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        d.moved = true;
+      }
+
+      const nextX = Math.max(6, Math.min(94, d.origX + (dx / d.width) * 100));
+      const nextY = Math.max(6, Math.min(94, d.origY + (dy / d.height) * 100));
+      onUpdateSticker?.(d.id, {
+        x: Number(nextX.toFixed(2)),
+        y: Number(nextY.toFixed(2)),
+      });
+    },
+    [onUpdateSticker]
+  );
+
+  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    dragRef.current = null;
+  }, []);
+
+  if (!stickers || stickers.length === 0) return null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="pointer-events-none absolute inset-0 z-[18] overflow-visible"
+    >
+      {stickers.map((sticker) => {
+        const isSelected = interactive && selectedStickerId === sticker.id;
+        const finish: StickerFinish = sticker.finish || 'diecut';
+        const isDiecut = finish === 'diecut';
+        const isBlend = finish === 'blend';
+
+        const filterCss = isDiecut
+          ? 'drop-shadow(1px 0 0 rgba(255,255,255,0.96)) drop-shadow(-1px 0 0 rgba(255,255,255,0.96)) drop-shadow(0 1px 0 rgba(255,255,255,0.96)) drop-shadow(0 -1px 0 rgba(255,255,255,0.96)) drop-shadow(0 4px 7px rgba(0,0,0,0.28))'
+          : isBlend
+          ? 'contrast(1.06) brightness(1.04)'
+          : 'drop-shadow(0 4px 8px rgba(0,0,0,0.26))';
+
+        const toolbarBelow = sticker.y < 24;
+
+        return (
+          <div
+            key={sticker.id}
+            style={{
+              left: `${sticker.x}%`,
+              top: `${sticker.y}%`,
+              width: `${Math.round(sticker.scale * 100)}%`,
+              zIndex: isSelected ? 60 : 10 + (sticker.zIndex || 0),
+              transform: 'translate(-50%, -50%)',
+              touchAction: 'none',
+            }}
+            className={`absolute ${
+              interactive ? 'pointer-events-auto cursor-grab active:cursor-grabbing' : 'pointer-events-none'
+            }`}
+            onPointerDown={(e) => handlePointerDown(e, sticker)}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onClick={(e) => {
+              if (!interactive) return;
+              e.stopPropagation();
+            }}
+          >
+            {/* Inner rotated sticker body */}
+            <div
+              className={`relative transition-shadow duration-150 ${
+                isSelected ? 'rounded-md ring-1 ring-stone-900/55 ring-offset-2 ring-offset-transparent dark:ring-white/70' : ''
+              }`}
+              style={{
+                transform: `rotate(${sticker.rotation}deg)`,
+              }}
+            >
+              <img
+                src={sticker.imageUrl}
+                alt="Custom sticker"
+                draggable={false}
+                decoding="async"
+                className="pointer-events-none block h-auto w-full select-none object-contain"
+                style={{
+                  mixBlendMode: isBlend ? 'multiply' : 'normal',
+                  filter: filterCss,
+                }}
+              />
+            </div>
+
+            {/* Minimal floating control strip when sticker is selected */}
+            {isSelected && onUpdateSticker && onDeleteSticker && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className={`absolute left-1/2 z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-stone-900/92 px-1.5 py-1 text-stone-100 shadow-xl backdrop-blur-md ${
+                  toolbarBelow ? 'top-full mt-2.5' : 'bottom-full mb-2.5'
+                }`}
+              >
+                <button
+                  type="button"
+                  title="Smaller"
+                  aria-label="Shrink sticker"
+                  onClick={() =>
+                    onUpdateSticker(sticker.id, {
+                      scale: Math.max(0.12, Number((sticker.scale - 0.04).toFixed(2))),
+                    })
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Minus className="h-3.5 w-3.5" strokeWidth={1.9} />
+                </button>
+                <button
+                  type="button"
+                  title="Larger"
+                  aria-label="Enlarge sticker"
+                  onClick={() =>
+                    onUpdateSticker(sticker.id, {
+                      scale: Math.min(0.72, Number((sticker.scale + 0.04).toFixed(2))),
+                    })
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.9} />
+                </button>
+                <div className="mx-0.5 h-4 w-px bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  title="Rotate left"
+                  aria-label="Rotate sticker left"
+                  onClick={() =>
+                    onUpdateSticker(sticker.id, {
+                      rotation: sticker.rotation - 15,
+                    })
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+                <button
+                  type="button"
+                  title="Rotate right"
+                  aria-label="Rotate sticker right"
+                  onClick={() =>
+                    onUpdateSticker(sticker.id, {
+                      rotation: sticker.rotation + 15,
+                    })
+                  }
+                  className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+                <div className="mx-0.5 h-4 w-px bg-white/15" aria-hidden="true" />
+                <button
+                  type="button"
+                  title="Switch sticker finish"
+                  aria-label="Switch sticker finish"
+                  onClick={() => {
+                    const idx = FINISH_ORDER.indexOf(finish);
+                    const next = FINISH_ORDER[(idx + 1) % FINISH_ORDER.length];
+                    onUpdateSticker(sticker.id, { finish: next });
+                  }}
+                  className="flex h-7 items-center gap-1 rounded-full px-2 text-[10.5px] font-medium hover:bg-white/15 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Layers className="h-3 w-3" strokeWidth={1.8} />
+                  <span>{FINISH_LABEL[finish]}</span>
+                </button>
+                <button
+                  type="button"
+                  title="Remove sticker"
+                  aria-label="Remove sticker"
+                  onClick={() => onDeleteSticker(sticker.id)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-red-300 hover:bg-red-500/25 hover:text-red-200 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+                <button
+                  type="button"
+                  title="Done placing"
+                  aria-label="Done placing sticker"
+                  onClick={() => onSelectSticker?.(null)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                >
+                  <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
